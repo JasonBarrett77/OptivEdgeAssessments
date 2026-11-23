@@ -700,19 +700,28 @@ class HaPanoramaTabTests(HaPanoramaEstateMixin, TestCase):
                 self.assertNotIn("pan-fw-201", appliances)
                 self.assertEqual(["fw-core-tpa-a", "fw-core-tpa-b"], sorted(appliances))
 
-    def test_the_provenance_cell_reads_both_answers_on_a_built_row(self):
-        """End to end, through `build_rows` rather than through the hook directly."""
+    def test_a_scoping_clauses_provenance_stays_out_of_the_cell(self):
+        """End to end, through `build_rows` rather than through the hook directly.
+
+        PAN-HAP-002 clauses on `ha_enabled` to SCOPE itself to a pair that is actually running,
+        and asserts on `ha1_control_link_not_encrypted`. `ha_enabled` is Local and the asserted
+        field is derived, so this cell read "Local | Derived" until 2026-11-23 - two answers to
+        two different questions, unlabelled, and the first of them about whether high
+        availability is switched on rather than about the finding. It now answers for the
+        asserted field alone.
+        """
         table = self.table("high-availability")
         rows = [row for row in table.rows
                 if row[table.headers.index("Control ID")] == "PAN-HAP-002"]
         self.assertTrue(rows, "PAN-HAP-002 drew no row")
         for row in rows:
             cells = dict(zip(table.headers, row))
-            self.assertEqual("Local\nDerived", cells["Provenance"])
+            self.assertEqual("Derived", cells["Provenance"])
 
     def test_the_only_derived_clause_field_row_reads_derived_alone(self):
-        """PAN-HAP-001's single clause field is declared derived, so its cell is one line. The
-        contrast with the test above is what makes the branch visible."""
+        """PAN-HAP-001's single clause field is declared derived AND is the field it asserts on,
+        so its cell is one line for both reasons - which is why it is no longer the contrast to
+        the test above, and is kept as the case where clause set and asserted set coincide."""
         table = self.table("high-availability")
         rows = [row for row in table.rows
                 if row[table.headers.index("Control ID")] == "PAN-HAP-001"]

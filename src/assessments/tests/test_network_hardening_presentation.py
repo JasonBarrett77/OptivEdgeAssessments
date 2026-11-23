@@ -540,39 +540,53 @@ class NetworkHardeningTabTests(NetworkHardeningEstateMixin, TestCase):
         by_interface = {self.cell(table, i, "Interface"): self.cell(table, i, "Provenance")
                         for i in range(len(table.rows))}
         self.assertEqual("Derived\nLocal", by_interface["ethernet1/3"])
-        self.assertEqual("Derived\nNot configured", by_interface["ethernet1/4"])
+        # ethernet1/4 answers for the asserted fields only, and the absent-key answer belonged to
+        # a field this control merely scopes itself with (2026-11-23).
+        self.assertEqual("Derived", by_interface["ethernet1/4"])
 
     def test_the_routing_provenance_cell_does_not_call_the_scope_clause_derived(self):
         """`protocol` is NEITHER declared derived NOR a payload key - it is part of the row's
-        identity - so the DEFAULT cell, which prints the readers' own "Derived" prose for all
-        three fields, states that it is computed. It is not. The branching cell prints what was
-        recorded, which for that field is nothing."""
+        identity - so the DEFAULT cell, which printed the readers' own "Derived" prose for all
+        three fields, stated that it is computed. It is not. The branching cell prints what was
+        recorded, which for that field is nothing.
+
+        SINCE 2026-11-23 THE CELL DOES NOT REACH `protocol` AT ALL, because the control does not
+        assert on it, so the branch has nothing left to correct here and the line is gone rather
+        than honest. The branch still earns its place on the tabs where a MEASURED clause field
+        is asserted on beside a derived one - see the DHCP test above - and this stays as the
+        record of why it was written.
+        """
         table = self.table("virtual-routers")
-        self.assertEqual("Derived\nNot recorded", self.cell(table, 0, "Provenance"))
+        self.assertEqual("Derived", self.cell(table, 0, "Provenance"))
 
     def test_the_session_tab_keeps_the_default_because_branching_loses_the_reader(self):
         """THE LIMIT OF THE `ha-panorama` REMEDY, and the reason the standing rule "MIXED -> the
         cell must branch" would have sent this tab the wrong way.
 
         `rematch_known` is not a model field, so `provenance_of` finds no stored row and no
-        `DERIVED_FIELDS` entry and answers nothing - a branching cell prints "Not recorded" for
-        it. The READER arm prints the reader's own "Derived", which is true: the value is read off
-        the nullness of the key in the cell beside it. A `provenance_cell` cannot see a reader, so
-        on a tab whose clause fields include a reader-only field the DEFAULT is the more honest of
-        the two."""
+        `DERIVED_FIELDS` entry and answers nothing - a branching cell printed "Not recorded" for
+        it. The READER arm printed the reader's own "Derived", which is true: the value is read
+        off the nullness of the key in the cell beside it. A `provenance_cell` cannot see a
+        reader, so on a tab whose clause fields include a reader-only field the DEFAULT was the
+        more honest of the two.
+
+        SINCE 2026-11-23 NEITHER CELL REACHES `rematch_known`, because the control does not
+        assert on it, and the two now print the same thing. The reasoning above is why this tab
+        was left on the default and is kept for that; whether the branch is still worth having
+        anywhere is recorded for a decision (P637).
+        """
         from dataclasses import replace
         spec = DOMAIN_BY_SLUG["session-settings"].spec
         self.assertIsNone(spec.provenance_cell, "the session tab took a sheet-level cell")
         table = self.table("session-settings")
         default = self.cell(table, 0, "Provenance")
-        self.assertEqual("Local\nDerived", default)
+        self.assertEqual("Local", default)
 
         branched = build_findings_table(
             replace(spec, provenance_cell=presentation.provenance_cell),
             tested=ALL_TESTED_COLUMNS)
         self.assertTrue(branched.rows)
-        self.assertEqual("Local\nNot recorded",
-                         branched.rows[0][branched.headers.index("Provenance")])
+        self.assertEqual("Local", branched.rows[0][branched.headers.index("Provenance")])
 
     def test_a_readers_provenance_string_is_what_the_cell_prints(self):
         """Set it deliberately: a reader whose prose equals the DERIVED label triggers the

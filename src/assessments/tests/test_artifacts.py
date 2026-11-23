@@ -1176,13 +1176,18 @@ class RemediationWiringTests(TestCase):
 
     def test_source_columns_receive_the_walking_accessor(self):
         """`source_columns` are documented as "saying WHERE a pushed value came from", so they
-        get the accessor that can answer it."""
+        get the accessor that can answer it.
+
+        OVER `answering` AND NOT `shown`, so the Template column names a template for the same
+        fields, in the same order, that the Provenance column answers for - the two are read as
+        parallel lines and a different field list in each would mis-pair every line.
+        """
         import inspect
 
         from assessments.artifacts.sheets import findings as findings_module
 
         source = inspect.getsource(findings_module.build_rows)
-        self.assertIn("read(policy, remediation_of, shown)", source)
+        self.assertIn("read(policy, remediation_of, answering)", source)
         self.assertIn("remediation_accessor(provenance_of", source)
 
 

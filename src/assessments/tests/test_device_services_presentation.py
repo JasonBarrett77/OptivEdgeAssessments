@@ -464,10 +464,13 @@ class DeviceServicesPresentationTests(TestCase):
         self.assertEqual(
             self.cells(self.table("ntp"), "PAN-SVC-001", "pan-fw-201")["Provenance"], "Derived")
         # `community_is_default` is STORED and carries a real row. A constant "Derived" cell
-        # would print a falsehood about it here.
+        # would print a falsehood about it here. The pair is the two fields the matched queries
+        # ASSERT on - `community_is_default` Local, then `default_community_exposure` derived -
+        # and not `is_configured`, which only scopes the control to an SNMP service that is set
+        # up at all (2026-11-23).
         self.assertEqual(
             self.cells(self.table("snmp"), "PAN-SVC-005", "pan-fw-111")["Provenance"],
-            "Derived\nLocal")
+            "Local\nDerived")
         # PAN-SVC-004's three clause fields are all derived, on the SAME TAB and the same
         # appliance. This is the per-control half.
         self.assertEqual(

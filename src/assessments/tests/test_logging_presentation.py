@@ -396,10 +396,11 @@ class LoggingPresentationTests(TestCase):
             type(spec)(**{**spec.__dict__, "provenance_cell": None}),
             tested=ALL_TESTED_COLUMNS)
         self.assertTrue(default.rows)
-        # One line per clause field under the default, and both of them false about a computed
-        # column; one line under the branch, and true.
+        # One line per ASSERTED field under the default - two of this control's clause fields
+        # are asserted on - and both lines false about a computed column; one line under the
+        # branch, and true.
         self.assertEqual(default.rows[0][default.headers.index("Provenance")],
-                         "Not recorded\nNot recorded")
+                         "Not recorded")
 
     def test_the_server_tab_keeps_the_defaults_answer_and_a_branch_would_state_a_falsehood(self):
         """THE FOURTH BRANCH. The two-grep rule says MIXED clause fields must branch on
@@ -419,19 +420,30 @@ class LoggingPresentationTests(TestCase):
         by_server = {row[table.headers.index("Server")]:
                      row[table.headers.index("Provenance")] for row in table.rows}
         self.assertEqual(by_server["local"], "Local")
-        # Template for the object, Local for the one key an administrator overrode on it - two
-        # true answers, where the DEFAULT would print "Template" twice and then "Local".
-        self.assertEqual(by_server["pushed"], "Template\nLocal")
+        # LOCAL, AND NOT "Template | Local", since 2026-11-23. The Template line came from
+        # `kind`, a clause field this control only scopes itself with, answered by the walk from
+        # the OBJECT - so the cell stated where the server entry came from and then where the one
+        # key an administrator overrode came from, in two unlabelled lines about one row. The
+        # asserted key was overridden on the device, which is also where it has to be changed,
+        # and that is what the cell now says.
+        self.assertEqual(by_server["pushed"], "Local")
 
-        # What a branch on `provenance_of` alone would have printed, on the same rows.
+        # AND THE BRANCH NOW AGREES WITH THE DEFAULT ON THESE ROWS, which is the point of
+        # keeping this arm. The falsehood the branch used to state - "Not recorded" about `kind`,
+        # a stored clause field with no row of its own - was about a field the cell no longer
+        # answers for, because this control does not assert on it. The branch is not wrong here
+        # any more; it is unnecessary here, which is a different thing and is recorded for a
+        # decision rather than acted on (P637).
         spec = DOMAIN_BY_SLUG["log-server-profiles"].spec
         branched = build_findings_table(
             type(spec)(**{**spec.__dict__,
                           "provenance_cell": logging_pres.provenance_cell}),
             tested=ALL_TESTED_COLUMNS)
         self.assertTrue(branched.rows)
-        for row in branched.rows:
-            self.assertIn("Not recorded", row[branched.headers.index("Provenance")])
+        branched_by_server = {row[branched.headers.index("Server")]:
+                              row[branched.headers.index("Provenance")]
+                              for row in branched.rows}
+        self.assertEqual(branched_by_server, by_server)
 
     # --------------------------------------- the unranked gap set, and the severity basis
 

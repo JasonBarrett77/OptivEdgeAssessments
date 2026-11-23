@@ -161,6 +161,16 @@ def provenance_cell(subject, provenance_of, fields) -> str:
     row is "Not recorded | Not recorded | Not recorded | Derived | Derived"; that cell reads
     "Derived".)
 
+    THE TABLE ABOVE WAS MEASURED 2026-11-03, BEFORE `build_rows` NARROWED BOTH CELLS TO THE
+    FIELDS THE MATCHED QUERIES ASSERT ON (2026-11-23). Every row of it is therefore the
+    pre-narrowing comparison, and the `default` column overstates what the default prints today:
+    most of the "Not recorded" lines it shows were SCOPING clause fields - `is_configured` on
+    SNMP, and its equivalents - which no longer reach either cell. `test_the_provenance_cell_
+    reaches_the_two_stored_keys_the_default_cannot` carries the four values that are still pinned.
+    The open question this leaves is whether this cell is still worth having now that the noise it
+    was written to suppress is mostly gone; it is recorded for a decision rather than answered
+    here (P637), and the measurement wants redoing when that is taken.
+
     TWO THINGS THE GREPS DO NOT PREDICT, both measured above. First, the default prints
     "Not recorded" somewhere on EVERY ONE of these rows, about columns the model declares derived
     - the `saas-security` shape (P451): these normalizers call `write_node_row` WITH a provenance

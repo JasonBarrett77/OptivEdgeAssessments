@@ -148,9 +148,11 @@ class UnprovenancedSubjectFindingsTests(TestCase):
 
         row = next(r for r in table.rows if r[1] == "PAN-ZON-001")
         cell = row[table.headers.index("Provenance")]
-        # Three tested fields, none of them stored against a provenance row of its own, each
-        # answered by the location of the OBJECT.
-        self.assertEqual(["Template", "Template", "Template"], cell.split("\n"))
+        # The two fields the matched queries ASSERT on - `zone_protection_unresolved` from the
+        # baseline and `zone_type` from the type arm - neither stored against a provenance row of
+        # its own, each answered by the location of the OBJECT. PAN-ZON-001's third clause field,
+        # `can_receive_traffic`, only SCOPES the control, so the cell does not answer for it.
+        self.assertEqual(["Template", "Template"], cell.split("\n"))
 
     def test_with_no_entry_row_the_cell_says_nothing_tracks_the_field(self):
         """No `__entry__` row either: an empty `DERIVED_FIELDS` must not synthesise one.
@@ -170,4 +172,4 @@ class UnprovenancedSubjectFindingsTests(TestCase):
 
         row = next(r for r in table.rows if r[1] == "PAN-ZON-001")
         cell = row[table.headers.index("Provenance")]
-        self.assertEqual(["Not recorded"] * 3, cell.split("\n"))
+        self.assertEqual(["Not recorded"] * 2, cell.split("\n"))

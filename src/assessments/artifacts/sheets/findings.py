@@ -836,12 +836,30 @@ def build_rows(spec, findings, controls, settings, tested=None):
             return row
 
         shown = [(f, stored) for f, stored in fields if f not in spec.hidden_fields]
+        # WHICH FIELDS THE PROVENANCE AND TEMPLATE CELLS ANSWER FOR: the ones the matched queries
+        # ASSERT on, and not every field the control clauses on. Both cells emit ONE LINE PER
+        # FIELD, so a control whose baseline also carries a SCOPING clause printed two answers to
+        # two different questions in one cell, unlabelled. PAN-AAA-008 clauses on `kind` to scope
+        # the six profile kinds that share one table; `kind` has no provenance row of its own, so
+        # the walk fell through to the object's `__entry__` - and a template-pushed SAML profile
+        # with that one checkbox overridden on the device read `Template / Local` about a single
+        # object (Jason, 2026-11-23). Measured on the run of record: 2,769 of 4,570 rows carried
+        # more than one line and 844 carried lines that disagree, over 107 controls.
+        #
+        # THE SAME `asserted` THE FILL USES, hoisted here because two things now read it - see the
+        # fill's own note below for why an empty `asserted_fields` has to keep the old behavior.
+        # `or shown` covers the case the fill handles separately: a control whose every asserted
+        # field is HIDDEN has nothing left in `shown` and would leave both cells blank.
+        by_name = asserted_by_control.get(finding.control_id, {})
+        asserted = {field for name in (finding.matched_query_names or [])
+                    for field in by_name.get(name, ())}
+        answering = [pair for pair in shown if pair[0] in asserted] or shown
         #: Already loaded - `provenance_index` indexes every row for these subjects, the entry
         #: row among them - so the walk costs no query.
         entry_row = provenance.get((content_type_id, policy.pk, "__entry__"))
         remediation_of = remediation_accessor(provenance_of, dict(fields), entry_row)
         cells = []
-        for field, stored in shown:
+        for field, stored in answering:
             reader = spec.value_readers.get(field)
             if reader is not None and reader.members:
                 cells.append((member_provenance(reader, policy, member_prov), ""))
@@ -863,7 +881,7 @@ def build_rows(spec, findings, controls, settings, tested=None):
                 cells.append(provenance_cells(
                     resolved, stored=True if resolved is not None else stored))
         if spec.provenance_cell is not None:
-            prov = spec.provenance_cell(policy, provenance_of, shown)
+            prov = spec.provenance_cell(policy, provenance_of, answering)
         else:
             prov = "\n".join(p for p, _ in cells)
 
@@ -876,7 +894,7 @@ def build_rows(spec, findings, controls, settings, tested=None):
         subject_cells, setting_cells = cells_by_subject[subject_key]
 
         tested_cell_values = tested_cells(spec, finding, policy, shown, prov, tested)
-        source_cells = [read(policy, remediation_of, shown)
+        source_cells = [read(policy, remediation_of, answering)
                         for _h, _w, _wrap, read, _f in map(as_column, spec.source_columns)]
 
         # WHAT THE FILL MARKS: the fields the MATCHED queries assert on, where they say. Until
@@ -894,9 +912,6 @@ def build_rows(spec, findings, controls, settings, tested=None):
         # nothing stage 5 declares, so the old behaviour is the best available for it. Those rows
         # stay imperfect instead of breaking, and they become correct when their domain's stage 8
         # run rewrites the entry.
-        by_name = asserted_by_control.get(finding.control_id, {})
-        asserted = {field for name in (finding.matched_query_names or [])
-                    for field in by_name.get(name, ())}
         tested_names = asserted or {field for field, _ in fields}
         # AND A HIDDEN FIELD IS STILL THE VALUE AT FAULT. It has no column of its own by
         # definition, so a control whose every asserted field is hidden marked nothing at all -
