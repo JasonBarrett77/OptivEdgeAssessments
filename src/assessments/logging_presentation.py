@@ -255,6 +255,11 @@ LOGGING_SETTING_LABELS = {
     # heading is ours. The control is the one the model's own docstring says no query rests on -
     # see the stage 9 artifact's `disagreed_with_input`.
     "email_alerting_for_critical_system_events": "Critical system events reach an email relay",
+    # PAN-LOG-008's ARM. Ours, not the vendor's - it names a limit of this assessment rather than
+    # a setting on the firewall, which is why the heading says so plainly. Empty is the quiet end
+    # of this column, and the row spells that out in words.
+    "critical_email_filter_unread":
+        "Critical-event email filter this assessment could not fully read",
     # PAN-LOG-009. THE VENDOR'S OWN WORDS, Help 11.2 p.716 verbatim on this very screen:
     # "Expiration periods and storage quotas for reports and for the following log types." And
     # p.717: "By default, there is no expiration period, which means logs never expire."

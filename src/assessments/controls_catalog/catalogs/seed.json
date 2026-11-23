@@ -20159,7 +20159,7 @@
           "name": "Email Alerting for Critical Events",
           "control_type": "logging_settings",
           "default_severity": "low",
-          "description": "Somebody should be told when this firewall reports a critical event, by a notification path that does not run through the log pipeline the event would otherwise have to travel.\n\nWHAT THIS CONTROL ACTUALLY TESTS IS THE CONFIGURATION HALF: whether a System-log match list whose filter includes critical severity names an email server profile. That is one half of \"critical events alert somebody\" and the entry says so rather than implying it tested the rest.\n\nTHE FLOOR IS AN OPERATOR'S ANSWER AND NOT A DEVICE VALUE. Alerting is not required where SIEM coverage of critical events already reaches a watched mailbox, and no column on this appliance holds whether it does. So a finding here is a question put to the operator with the device-side evidence attached, which is why it ranks where it does.\n\nAND THE SECOND HALF OF THE ASSERTION CARRIES NO QUERY AT ALL. Whether the relay that exists is reached over an authenticated encrypted session is a fact about a server entry on a DIFFERENT model - the log-settings server profile table - and no control in this domain asserts it. The pipeline recorded that group as a clause it declined to place, because the clause list of this control is one conjunction with no OR and the state it reports is genuinely a different subject. So a relay that exists and is reached in the clear satisfies everything this control says.\n\nTHE SHIPPED COLUMN THIS CONTROL RESTS ON SAYS IN TERMS THAT NO QUERY RESTS ON IT, because the control was expected to be discharged onto the engineer entirely. The pipeline wrote one anyway, on the catalog's authority, and a reviewer should settle that disagreement rather than inherit it.",
+          "description": "Somebody should be told when this firewall reports a critical event, by a notification path that does not run through the log pipeline the event would otherwise have to travel.\n\nWHAT THIS CONTROL ACTUALLY TESTS IS THE CONFIGURATION HALF: whether a System-log match list whose filter includes critical severity names an email server profile. That is one half of \"critical events alert somebody\" and the entry says so rather than implying it tested the rest.\n\nTHE FLOOR IS AN OPERATOR'S ANSWER AND NOT A DEVICE VALUE. Alerting is not required where SIEM coverage of critical events already reaches a watched mailbox, and no column on this appliance holds whether it does. So a finding here is a question put to the operator with the device-side evidence attached, which is why it ranks where it does.\n\nAND THE SECOND HALF OF THE ASSERTION CARRIES NO QUERY AT ALL. Whether the relay that exists is reached over an authenticated encrypted session is a fact about a server entry on a DIFFERENT model - the log-settings server profile table - and no control in this domain asserts it. The pipeline recorded that group as a clause it declined to place, because the clause list of this control is one conjunction with no OR and the state it reports is genuinely a different subject. So a relay that exists and is reached in the clear satisfies everything this control says.\n\nTHE FILTER IS READ WITH THE PART THIS ASSESSMENT CANNOT PARSE SKIPPED, and the arm reports that it was skipped rather than hiding it. A System filter can test severity and something else in one expression - a client's named its own firewalls, `((device_name eq FW-1) or (device_name eq FW-2)) and ((severity eq high) or (severity eq critical))` - and abandoning the whole filter there answered No on a firewall that does alert. Skipping is exact where the unread part joins with `or`, because a union only widens, and an ASSUMPTION where it joins with `and`, because what emails is then only what matches both halves. The arm hands that assumption to the engineer with the expression attached: it is a limit of this assessment rather than a fault on the device, which is why it ranks below the baseline and asks for a confirmation rather than a change.\n\nTHE SHIPPED COLUMN THIS CONTROL RESTS ON SAYS IN TERMS THAT NO QUERY RESTS ON IT, because the control was expected to be discharged onto the engineer entirely. The pipeline wrote one anyway, on the catalog's authority, and a reviewer should settle that disagreement rather than inherit it.",
           "rationale": "A critical event that reaches only the log pipeline is invisible while the log pipeline is what has failed, and out of hours nobody is reading the console.",
           "audit": "Device > Log Settings > System, and Device > Server Profiles > Email. Confirm a match list whose filter includes critical severity names an email server profile, and confirm with the operator that the destination mailbox is actually watched.",
           "remediation": "Define the relay and then reference it: `set shared log-settings email <profile> server <name> display-name Firewall-Alerts from <sender> to <soc-address> gateway <smtp-host>`, then name that profile in the System match list's `send-email` for a filter that admits critical severity.",
@@ -20184,6 +20184,34 @@
               ],
               "is_baseline": true,
               "adjusted_severity": null,
+              "is_active": true
+            },
+            {
+              "name": "The filter behind this answer was not fully read",
+              "short_description": "A System-log path names an email server profile and its filter admits critical severity, and the same filter also narrows by a dimension other than severity, so whether every critical event reaches the mailbox is not known.",
+              "canonical_query": {
+                "model": "integrations.LoggingSettings",
+                "operator": "and",
+                "clauses": [
+                  {
+                    "field": "email_alerting_for_critical_system_events",
+                    "op": "eq",
+                    "value": true
+                  },
+                  {
+                    "field": "critical_email_filter_unread",
+                    "op": "is_empty",
+                    "value": "",
+                    "negated": true
+                  }
+                ]
+              },
+              "asserted_fields": [
+                "email_alerting_for_critical_system_events",
+                "critical_email_filter_unread"
+              ],
+              "is_baseline": false,
+              "adjusted_severity": "informational",
               "is_active": true
             }
           ],

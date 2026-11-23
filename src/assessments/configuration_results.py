@@ -1377,7 +1377,8 @@ RESULTS = {
                 "offbox_destination_count", "syslog_destination_in_use",
                 "system_log_severity_gaps", "config_log_fully_offbox", "panorama_managed",
                 "panorama_log_type_gaps", "require_audit_comment",
-                "email_alerting_for_critical_system_events", "log_retention_configured",
+                "email_alerting_for_critical_system_events",
+                "critical_email_filter_unread", "log_retention_configured",
                 "central_store_delivery_healthy", "log_on_high_dp_load")}},
         columns=("Appliance", "Serial",
                  logging_pres.LOGGING_SETTING_LABELS["offbox_destination_count"],
@@ -1391,6 +1392,7 @@ RESULTS = {
                  logging_pres.LOGGING_SETTING_LABELS["require_audit_comment"],
                  logging_pres.LOGGING_SETTING_LABELS[
                      "email_alerting_for_critical_system_events"],
+                 logging_pres.LOGGING_SETTING_LABELS["critical_email_filter_unread"],
                  logging_pres.LOGGING_SETTING_LABELS["log_retention_configured"],
                  logging_pres.LOGGING_SETTING_LABELS["central_store_delivery_healthy"],
                  "Delivery status was collected",
@@ -1414,6 +1416,10 @@ RESULTS = {
             p.panorama_log_type_gaps or "none missing",
             _yes_no(p.require_audit_comment),
             _yes_no(p.email_alerting_for_critical_system_events),
+            # THE FILTER TEXT, like `system_log_severity_gaps` above and for the same reason: the
+            # empty end is the reassuring one and "-" would read as "not measured", which is the
+            # opposite of what it means.
+            p.critical_email_filter_unread or "nothing to review",
             _yes_no(p.log_retention_configured),
             _yes_no(p.central_store_delivery_healthy),
             _yes_no(p.central_store_status_collected),

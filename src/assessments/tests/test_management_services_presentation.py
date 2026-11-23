@@ -728,18 +728,24 @@ class ManagementServicesPresentationTests(TestCase):
         self.assertEqual(self.cells(table, "PAN-MGT-013", "pan-fw-7d6e")["Provenance"],
                          "Local\nLocal")
 
-    def test_pan_mgt_011s_column_is_eleventh_on_a_tab_this_domain_does_not_own(self):
+    def test_pan_mgt_011s_column_is_last_on_a_tab_this_domain_does_not_own(self):
         """`setting_columns` walks `order_by("control_id")`, so `PAN-LOG-001` sorts before
         `PAN-MGT-011` and this domain's column - which was FIRST on that tab since the type was
-        minted - is now behind ten PAN-LOG columns. Nothing gates that and nothing a sheet
+        minted - is now behind every PAN-LOG column. Nothing gates that and nothing a sheet
         declares changes it: `auto_setting_columns` is all or nothing.
 
         Pinned because it is a customer-facing position decided by a control id, and because the
-        `logging` run measured it and this run inherits the consequence."""
+        `logging` run measured it and this run inherits the consequence.
+
+        THE POSITION IS THE ASSERTION AND THE COUNT IS NOT. It was eleventh of eleven when the
+        `logging` run measured it and twelfth of twelve since PAN-LOG-008 gained a second query
+        (2026-11-23). A count here is a gate on the OTHER domain's query list, which that
+        domain's own `LOGGING_SETTINGS_ORDER` already holds, so this asserts what belongs to
+        PAN-MGT-011: that its column is the last one, whatever arrives in front of it."""
         spec = DOMAIN_BY_SLUG["logging-settings"].spec
         table = build_findings_table(spec, tested=ALL_TESTED_COLUMNS)
         head = table.headers
         settings = head[head.index("Template") + 1:head.index("Matched queries")]
 
         self.assertEqual(settings[-1], "Enable Log on High DP Load")
-        self.assertEqual(len(settings), 11)
+        self.assertGreaterEqual(len(settings), 11)

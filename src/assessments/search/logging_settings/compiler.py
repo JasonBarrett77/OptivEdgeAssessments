@@ -137,6 +137,15 @@ FIELD_COMPILERS = {
     "email_alerting_for_critical_system_events": build_boolean_compiler(
         "email_alerting_for_critical_system_events",
         "email_alerting_for_critical_system_events"),
+    # PAN-LOG-008's ARM, 2026-11-23: the filters that answered the column above YES and that
+    # nobody fully read. Queried as a NEGATED `is_empty`, the shape PAN-LOG-003's baseline uses
+    # above for the same reason - the registry has no `is not empty` operator, so the negation is
+    # taken at the clause. The arm pairs it with the boolean, which is what keeps it disjoint
+    # from the baseline; `control_queries.derive_control_query_severity_value` grades from the
+    # non-baseline arms alone, so an overlapping arm at a lower severity would DOWNGRADE a row
+    # the baseline caught.
+    "critical_email_filter_unread": build_text_compiler(
+        "critical_email_filter_unread", "critical_email_filter_unread"),
     # PAN-LOG-010's assertion axis and its grading axis, the same shape as PAN-LOG-009's.
     "central_store_delivery_healthy": build_boolean_compiler(
         "central_store_delivery_healthy", "central_store_delivery_healthy"),

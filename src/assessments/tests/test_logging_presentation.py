@@ -68,10 +68,97 @@ LOGGING_SETTINGS_ORDER = [
     "Log types not forwarded to Panorama or the Logging Service",
     "Require Audit Comment on Policies",
     "Critical system events reach an email relay",
+    # PAN-LOG-008's ARM, 2026-11-23. It lands HERE and not at the end: the strip is the baseline
+    # clauses in stage 5's order, then each non-baseline query's clauses alphabetically by query
+    # name, then the next control by `control_id` - so a second query on PAN-LOG-008 puts its one
+    # new field directly after that control's baseline field and before PAN-LOG-009's.
+    "Critical-event email filter this assessment could not fully read",
     "An expiration period or storage quota is set",
     "Logs are reaching the central store",
     "Enable Log on High DP Load",
 ]
+
+
+class EmailAlertingFilterArmTests(TestCase):
+    """PAN-LOG-008's two queries, which are three outcomes over two columns.
+
+    From a client estate, 2026-11-23: the System filter was `((device_name eq FWNAME-1) or
+    (device_name eq FWNAME-2)) and ((severity eq high) or (severity eq critical))`, the Forward
+    Method named an email object, and the control reported No - because the parse abandoned any
+    filter holding a term it could not read. It now skips that term instead, which is exact under
+    `or` and an ASSUMPTION under `and`, so the arm reports the assumption with the expression
+    attached rather than passing the appliance quietly.
+
+    SEEDED ALONE, so `summary` holds this control's sentences and nobody else's.
+    """
+
+    CLIENT_FILTER = ("((device_name eq FWNAME-1) or (device_name eq FWNAME-2)) and "
+                     "((severity eq high) or (severity eq critical))")
+    ARM = "The filter behind this answer was not fully read"
+
+    def setUp(self):
+        seed_controls(["PAN-LOG-008"])
+        self.station = ManagementStation.objects.create(
+            station_type=ManagementStation.StationType.PAN_PANORAMA, hostname="pano.log008")
+        self.group = ApplianceGroup.objects.create(
+            management_station=self.station, name="g-log008",
+            group_type=ApplianceGroup.TYPE_STANDALONE)
+        self.appliance = Appliance.objects.create(
+            management_station=self.station, appliance_group=self.group,
+            serial_number="LOG008-1", hostname="pan-fw-008")
+        self.snapshot = Snapshot.objects.create(
+            management_station=self.station, appliance=self.appliance,
+            source_type="show_merged_config", collected_at=timezone.now(), payload={})
+
+    def finding(self, **values):
+        from assessments.models import LoggingSettingsFinding
+        LoggingSettings.objects.create(
+            management_station=self.station, appliance=self.appliance,
+            appliance_group=self.group, source_snapshot=self.snapshot, **values)
+        regenerate_findings()
+        return LoggingSettingsFinding.objects.filter(
+            control__control_id="PAN-LOG-008").first()
+
+    def test_no_email_path_at_all_is_the_baseline_and_reads_as_it_always_did(self):
+        finding = self.finding(email_alerting_for_critical_system_events=False)
+
+        self.assertEqual(finding.severity, Control.Severity.LOW)
+        self.assertEqual(finding.matched_query_names, ["Baseline"])
+        self.assertIn("WHOSE FILTER INCLUDES CRITICAL SEVERITY NAMES AN EMAIL SERVER PROFILE",
+                      finding.summary)
+
+    def test_a_path_whose_filter_was_read_in_full_says_nothing(self):
+        self.assertIsNone(self.finding(email_alerting_for_critical_system_events=True),
+                          "a critical-event alert that was read is not a finding")
+
+    def test_a_path_resting_on_an_unread_filter_is_the_arm_and_carries_the_expression(self):
+        finding = self.finding(email_alerting_for_critical_system_events=True,
+                               critical_email_filter_unread=self.CLIENT_FILTER)
+
+        self.assertEqual(finding.severity, Control.Severity.INFORMATIONAL)
+        self.assertEqual(finding.matched_query_names, [self.ARM])
+        self.assertIn(self.CLIENT_FILTER, finding.summary,
+                      "an engineer cannot confirm an expression nobody printed")
+        self.assertIn("Device > Log Settings > System", finding.summary)
+        self.assertIn("rather than a fault on the device", finding.summary)
+
+    def test_the_arm_cannot_downgrade_a_row_the_baseline_caught(self):
+        """THE ARM'S FIRST CLAUSE IS LOAD-BEARING, and this is the gate on it.
+
+        `control_queries.derive_control_query_severity_value` grades from the NON-BASELINE
+        queries alone, so an arm that overlapped the baseline would pull a Low finding down to
+        Informational. The arm asks for the boolean to be TRUE, which makes the two disjoint -
+        the same way PAN-ZON-008's baseline spells out `reference_reach_resolved eq true`.
+
+        The row below cannot come out of normalization: the column is written only for an entry
+        that answered the boolean yes. It is written by hand because what is being pinned is the
+        CLAUSE, not the normalizer.
+        """
+        finding = self.finding(email_alerting_for_critical_system_events=False,
+                               critical_email_filter_unread=self.CLIENT_FILTER)
+
+        self.assertEqual(finding.severity, Control.Severity.LOW)
+        self.assertEqual(finding.matched_query_names, ["Baseline"])
 
 
 class LoggingPresentationTests(TestCase):

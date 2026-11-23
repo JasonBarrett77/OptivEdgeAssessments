@@ -208,9 +208,31 @@ def _audit_comment_not_required(obj) -> list[str]:
 
 # --- PAN-LOG-008 --------------------------------------------------------------------------
 def _no_email_alerting_for_critical(obj) -> list[str]:
-    """Whether a critical-severity System-log path names a mail relay."""
+    """Whether a critical-severity System-log path names a mail relay, and whether we read it.
+
+    THREE OUTCOMES OVER TWO COLUMNS, because the control carries two queries since 2026-11-23.
+    No path at all is the baseline. A path whose filter was read in full is silence. A path that
+    admits critical through a filter nobody could fully read is the arm - the alert is probably
+    real, the assumption behind "probably" is not this assessment's to settle, and saying nothing
+    would pass the appliance on a reading no engineer ever saw.
+    """
     if obj.email_alerting_for_critical_system_events:
-        return []
+        if not obj.critical_email_filter_unread:
+            return []
+        return [
+            f"A SYSTEM-LOG PATH ON {_appliance(obj)} NAMES AN EMAIL SERVER PROFILE AND ITS "
+            f"FILTER ADMITS CRITICAL SEVERITY, AND THAT FILTER ALSO NARROWS BY SOMETHING THIS "
+            f"ASSESSMENT DOES NOT READ: {obj.critical_email_filter_unread}",
+            "WHAT WAS READ AND WHAT WAS NOT. The severity tests in that expression were read "
+            "and they admit critical. The rest of it - a device name, a subtype, a nesting of "
+            "parentheses - was skipped, which is EXACT where it is joined by `or`, because a "
+            "union only widens, and an ASSUMPTION where it is joined by `and`, because what "
+            "emails is then only what matches both halves",
+            "SO WHETHER EVERY CRITICAL EVENT ON THIS FIREWALL REACHES THE MAILBOX WAS NOT "
+            "ESTABLISHED, and this is a limit of the assessment rather than a fault on the "
+            "device: confirm the expression at Device > Log Settings > System, against the "
+            "firewalls it is pushed to. Nothing here asks for a change to the configuration",
+        ]
     return [
         f"NO SYSTEM-LOG PATH ON {_appliance(obj)} WHOSE FILTER INCLUDES CRITICAL SEVERITY NAMES "
         f"AN EMAIL SERVER PROFILE, so a critical management-plane event reaches nobody until "
