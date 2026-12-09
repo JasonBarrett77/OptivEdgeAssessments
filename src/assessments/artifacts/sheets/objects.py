@@ -2079,6 +2079,11 @@ SPECS = (
          "nothing wrong, which is what these exist to prevent.",
          title="Normalization Coverage", subject=NORMALIZATION_SUBJECT,
          category="Objects",
+         # PAN-COV-003 clauses on `source`, which is not one of the subject columns above, so
+         # `setting_columns` derives a column for it - headed by the RAW DJANGO FIELD NAME unless
+         # this map carries it. "Found by" is what the column answers: which read wrote this row,
+         # and therefore which of the two gaps this model now holds a reader is looking at.
+         setting_labels={"source": "Found by"},
          appliance_of=lambda obj: obj.appliance,
          subject_select_related=("enforcement_point__appliance_group",
                                  "enforcement_point__appliance", "appliance_group",

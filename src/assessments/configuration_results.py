@@ -97,6 +97,7 @@ from optivedge_integrations.integrations.models import (
     ManagementTlsBinding,
     ManagementSshSettings,
     MasterKey,
+    NormalizationIssue,
     NtpSettings,
     ServiceRoute,
     SnmpSettings,
@@ -711,6 +712,46 @@ RESULTS = {
             "Unknown" if o.num_hosts is None else f"{o.num_hosts:,}",
             _resolved_content(o),
             _yes_no(_is_referenced(o)),
+        ),
+    ),
+    # Objects, 2026-12-09, for PAN-COV-003 - the only page here whose subject is OUR OWN RECORD
+    # rather than the customer's configuration. See the rail item in `configuration_navigation`
+    # for why it is on the rail and why its category is borrowed from the findings domain.
+    #
+    # `Appliance` AND `Reason` CARRY NO `query_fields` ENTRY, and both omissions are deliberate.
+    # `search/normalization_issue/compiler.py` registers eight fields and `hostname` is not one of
+    # them - the owner is reached three different ways on this model, so there is no single
+    # lookup a clause could carry - and `reason` is free prose that no control should clause on.
+    # A heading mapped to an unregistered field points the "build a query from these rows" button
+    # at a lookup that refuses itself.
+    #
+    # `Found by` IS THE COLUMN THAT MATTERS ON THIS PAGE, because it is the one that separates the
+    # two kinds of row the model now holds: a malformed payload entry, and an object that
+    # normalized perfectly whose name turns up where the reference walk never looks. PAN-COV-003
+    # clauses on exactly this field; see `name_coverage.COVERAGE_SOURCE` in OptivEdgeIntegrations.
+    "normalization-coverage": ResultsSpec(
+        query_fields={"Object": "name", "Kind": "kind", "Severity": "severity",
+                      "Disposition": "disposition", "Found by": "source", "Node": "node"},
+        columns=("Object", "Kind", "Where", "Severity", "Disposition", "Cause", "Node",
+                 "Found by", "Reason"),
+        base_queryset=_ordered(
+            NormalizationIssue, "severity", "kind", "name", "id",
+            related=("appliance", "appliance_group", "enforcement_point")),
+        row=lambda i: (
+            # The findings tab spells an empty name the same way, and for the reason the model
+            # gives: "Empty when the entry had no @name; that is itself the problem." A blank
+            # cell on exactly the worst rows reads as missing data.
+            i.name or f"<unnamed {i.kind or 'object'}>",
+            i.kind or "None",
+            str(i.enforcement_point or i.appliance_group or i.appliance or "None"),
+            i.get_severity_display(),
+            i.get_disposition_display(),
+            ("Consequence" if i.is_consequent else "Root"),
+            i.node or "None",
+            i.source or "None",
+            # Truncated on the login banner's precedent: the reason is a paragraph, and the
+            # question this page answers of it is which rows exist and roughly why.
+            (i.reason[:120] + "\u2026" if len(i.reason or "") > 120 else (i.reason or "None")),
         ),
     ),
     "login-banner": ResultsSpec(

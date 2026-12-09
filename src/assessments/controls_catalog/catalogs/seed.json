@@ -5670,6 +5670,47 @@
           "what_to_change": "Raise the collection limit and read the list again where its exact size matters, since nothing on the firewall itself needs changing."
         },
         {
+          "control_id": "PAN-COV-003",
+          "name": "Object Name Used Where No Reference Is Recognized",
+          "control_type": "normalization",
+          "default_severity": "medium",
+          "description": "An authentication profile, authentication sequence or AAA server profile whose name appears in the merged configuration at a path that this assessment does not read as a reference to it.\n\nTHIS IS A FINDING ABOUT THE ASSESSMENT, NOT THE DEVICE. Nothing here says the firewall is misconfigured. It says that the referrer count on one object rests on an incomplete list of places a reference can hide, and it exists because the alternative is silence - and silence here is a recommendation to delete something that is in service.\n\nWHY IT IS WORTH A CONTROL OF ITS OWN. Three controls recommend DELETING an object nothing references: PAN-AUTH-025 for authentication profiles, PAN-AAA-013 for AAA server profiles, and PAN-AAA-012's sibling for sequences. All three derive \"nothing references this\" from a walk of the whole merged payload that looks for a FIXED SET OF REFERRER KEYS, and that set is the claim's only weak point. PAN-AUTH-025's own description says so in terms: a path the enumeration missed makes the control report an in-use object as unused, which is the worst direction for a hygiene control to fail in.\n\nHOW THE GAP IS FOUND. By searching the merged payload for the object NAMES rather than for the keys, which is the cross-check that found the last two gaps by hand. A key-based walk can only find the shapes it already believes in; a name search is indexed on the one thing that does not change, because an object is called what it is called wherever it is named. The paths a reference walk already accounts for are subtracted, as is the object's own definition - being named where you are defined is not a reference - and what is left is this control's subject.\n\nTHE LIVE INSTANCE THAT PROMPTED IT, measured 2026-12-09. An authentication sequence names its member profiles as a member list. A member defined locally arrives as a plain string and a member pushed from a Panorama template arrives as a structure carrying the template name beside the text, and the reader of that list rendered the structure rather than reading the text out of it - so the reference was filed under a name no object has, and the profile reported a referrer count of zero while a sequence was naming it.\n\nA NAME COLLISION IS THE OTHER THING IT CAN REPORT, and the two need different answers. A zone and an authentication profile can both be called trust, and an LDAP bind distinguished name is free text that can hold anything at all; no key set would ever account for either. Those paths are suppressed in the normalization code, in a list each entry of which has to argue that the node it names cannot refer to anything. The default answer is the other one: extend the key set.\n\nIT GATES NOTHING. The unused verdict is still presented for an object reported here, because the two are parallel statements rather than one qualifying the other - Jason, 2026-12-09. The reference counts, the administrative flags and every other column are left exactly as they were.\n\nIT SHOULD READ ZERO BY DELIVERY. Jason, 2026-12-09: \"The point is that I get alerted if a profile name is used outside where we expect, then I can update the normalization and derivation code accordingly, removing the COV finding before the artifacts are finalized.\" The record behind it is replaced on every normalization pass, so extending the key set and renormalizing the appliance from its stored configuration clears the row.",
+          "rationale": "An unreferenced object is recommended for deletion, so a referrer walk that under-counts is a recommendation to delete something in service. Medium because the assessment, not the estate, is what is incomplete - and because it should be cleared before a report is issued rather than shipped as a client disclosure.",
+          "audit": "Device > Authentication Profile, Device > Authentication Sequence and Device > Server Profiles for the object itself. The path on the row is the thing to read: open the merged configuration at it and decide whether the value there is a reference to this object or a string that happens to match its name.",
+          "remediation": "Decide which of two things the path is. If it is a reference, add its key to REFERRER_KEYS in pan_os/normalization/authentication.py - or to the key tuple the subject's own normalizer passes - and renormalize the appliance; the row then disappears and the three hygiene controls start counting it. If the value is a string that merely matches the name, add the path to SUPPRESSED_PATH_PATTERNS in pan_os/normalization/name_coverage.py with the argument for why that node cannot hold a reference. Do not clear the row by renaming the object or by deleting it: until the path is understood, the referrer count beside it is a floor.",
+          "short_remediation": "Account for the listed path in the reference walk, then assess the object again.",
+          "queries": [
+            {
+              "name": "Baseline",
+              "short_description": "An object name appears in the merged configuration at a path where no reference to it is recognized, so the count of what uses it is incomplete.",
+              "is_baseline": true,
+              "is_active": true,
+              "adjusted_severity": null,
+              "asserted_fields": [
+                "source"
+              ],
+              "canonical_query": {
+                "model": "integrations.NormalizationIssue",
+                "operator": "and",
+                "clauses": [
+                  {
+                    "field": "source",
+                    "op": "eq",
+                    "value": "name coverage walk"
+                  }
+                ]
+              }
+            }
+          ],
+          "implementation_version": "v1",
+          "is_active": true,
+          "target_model": "integrations.NormalizationIssue",
+          "what_it_checks": "Every place an authentication profile, authentication sequence or AAA server profile is named is a place a reference to it is recognized, so the count of what uses the object is a total rather than a floor.",
+          "why_it_matters": "A reference nobody recognizes leaves the object looking unused, and the recommendation for an unused object is to delete it.",
+          "where_to_confirm": "Device > Authentication Profile, Authentication Sequence and Server Profiles, then search the whole configuration for the object's name rather than only where a reference is expected.",
+          "what_to_change": "Treat the named path as a reference until it is shown otherwise, and leave the object in place rather than removing it on a count that does not include that path."
+        },
+        {
           "control_id": "PAN-POL-002",
           "name": "Source and Destination Address Scope Limited",
           "control_type": "security_rule",

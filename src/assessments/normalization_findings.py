@@ -6,10 +6,19 @@ us, not about the customer's device. The difference is which gap they can reach.
 This reports the object that did not normalize at all — which has no downstream row, so until
 now nothing in the assessment could name it.
 
-WHAT THE SUBJECT IS. `NormalizationIssue`, our own record, written by Integrations when an
-object could not be normalized cleanly. Its `disposition` says whether the object exists
+WHAT THE SUBJECT IS. `NormalizationIssue`, our own record, written by Integrations when a run
+could not establish something about an object. Its `disposition` says whether the object exists
 downstream: `skipped` means it does not, and that is the case no other finding model can
 represent. See `models.NormalizationFinding` for why the record rather than the object.
+
+AND IT REACHES A SECOND KIND OF GAP SINCE 2026-12-09, which is PAN-COV-003's ground. Integrations
+writes a row when an authentication profile, authentication sequence or AAA server profile's NAME
+appears in the merged configuration at a path the referrer walk does not account for. Those
+objects normalized perfectly - the payload is fine; our reader of it has a gap - and three
+shipped controls recommend DELETING an object nothing references, so an under-counted referrer
+walk is a recommendation to delete something in service. The model's own docstring was widened
+the same day to say that a row no longer always means a malformed entry; `_subject` below carries
+the third arm, because the sentence a reader acts on is nothing like the other two.
 
 WHY THE PROSE IS HAND-WRITTEN. The remediation differs by what failed and how, and for a
 finding whose whole content is "we could not see this", the sentence IS the finding — there is
@@ -39,6 +48,16 @@ from assessments.object_findings import (
     regenerate_object_findings,
 )
 from optivedge_integrations.integrations.models import NormalizationIssue
+#: IMPORTED RATHER THAN RETYPED. This is one string shared across two repositories, and nothing
+#: else holds the two in step: spell it again here and a change on the writing side leaves this
+#: arm unreachable and PAN-COV-003 matching nothing - which on a coverage control reads exactly
+#: like a clean estate, the one failure this family exists to prevent. Reaching into
+#: `platforms.pan_os` for it follows `artifacts/scope.py`, which imports that package's flows for
+#: the same kind of reason; the boundary rule in AGENTS.md is about vendor API CALLS, and this is
+#: a constant.
+from optivedge_integrations.integrations.platforms.pan_os.normalization.name_coverage import (
+    COVERAGE_SOURCE as NAME_COVERAGE_SOURCE,
+)
 
 #: `ObjectFindingBase.subject_name` is 64 characters and `NormalizationIssue.name` is 255. That
 #: mismatch is harmless for every other finding model and is not harmless here: the rows that
@@ -83,6 +102,22 @@ def _subject(issue) -> str:
     those three decide the remediation, and none of them is a device setting.
     """
     subject = f"{issue.kind or 'object'} {subject_name_for(issue)}{_where(issue)}"
+
+    # THE REFERENCE-ACCOUNTING ARM FIRST, because neither sentence below is true of it and the
+    # `kept` one is actively wrong: it says the row rests on "data the normalizer could not read
+    # in full", and this row's object was read in full. What is incomplete is the set of places we
+    # recognize a reference. Branching on `source` rather than on `kind` or `disposition`: the
+    # kind is one of three real object kinds that malformed-payload rows also use, the
+    # disposition is the same `kept` the other arm reports, and `source` is the only field that
+    # identifies the writer. `name_coverage.COVERAGE_SOURCE` in OptivEdgeIntegrations is the one
+    # place that value is written, and PAN-COV-003 clauses on it.
+    if issue.source == NAME_COVERAGE_SOURCE:
+        head = (f"the name of {subject} appears in the merged configuration where this "
+                f"assessment does not recognize a reference, so the count of what uses it is a "
+                f"floor rather than a total and the hygiene controls that recommend deleting an "
+                f"unreferenced object are reading an incomplete answer")
+        reason = (issue.reason or "").strip()
+        return f"{head}. {reason}" if reason else head
 
     if issue.disposition == NormalizationIssue.Disposition.SKIPPED:
         head = (f"{subject} could not be normalized and does not exist downstream, so no "

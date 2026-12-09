@@ -256,6 +256,33 @@ CONFIG_OBJECTS: tuple[ConfigObject, ...] = (
     ConfigObject("addresses", "Addresses", "Objects", "", "list-checks",
                  where="Objects > Addresses",
                  search_model="integrations.AddressObject"),
+    # Objects, 2026-12-09. NOT A PAN-OS SCREEN, and the only rail item whose subject is OUR OWN
+    # RECORD rather than the customer's configuration - so `where` is deliberately empty, because
+    # there is no node an assessor can open to see a `NormalizationIssue`.
+    #
+    # WHY IT IS ON THE RAIL AT ALL. By this rail's own rule, stated beside the `MonitorProfile`
+    # counter-example in `test_a_model_no_page_presents_gets_no_link`: a model nothing asks about
+    # has not earned an item, and a model a SHIPPED QUERY asks about has. PAN-COV-003's baseline
+    # queries `integrations.NormalizationIssue`, and there is no off-rail route left -
+    # `test_every_query_in_the_shipped_catalog_has_somewhere_to_go` walks the seed payload without
+    # consulting `is_active`, `AWAITING_PRESENTATION` takes only a pipeline domain between stages
+    # 8 and 9, and `LEGACY_SURFACE` is asserted `== {}` by a test of its own. The alternatives
+    # were to invent a stage 9 artifact name for a control no pipeline domain owns, or to reopen
+    # that map; an item here is the honest one.
+    #
+    # OBJECTS, AND THE CATEGORY IS BORROWED REASONING RATHER THAN NEW. The `normalization-coverage`
+    # findings domain made the same choice for the same subject on 2026-10-28: `CATEGORIES` is
+    # PAN-OS's own four and surfaces index into it, so a fifth category would be product structure
+    # invented here, and adjacency to Coverage is what that answer gets without inventing one.
+    # Beside `addresses` for the same reason it is beside Coverage there: the two coverage families
+    # report the same kind of gap about two different subjects.
+    #
+    # THE LABEL IS THE FINDINGS TAB'S OWN TITLE, so the two surfaces over this model name it
+    # identically - `test_every_object_crosses_to_the_page_that_reports_on_it` links them, and a
+    # reader crossing between them should not have to work out that they are the same thing.
+    ConfigObject("normalization-coverage", "Normalization Coverage", "Objects", "",
+                 "triangle-alert",
+                 search_model="integrations.NormalizationIssue"),
     # Objects > Applications, 2026-11-02, for PAN-SAS-001 - the first rail item at that vendor
     # address, over `integrations.SanctionedApplicationMarking`, which stage 7 minted for this
     # domain and which had never been queried from this repository at all.

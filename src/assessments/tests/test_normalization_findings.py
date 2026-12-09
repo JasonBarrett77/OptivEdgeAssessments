@@ -6,10 +6,13 @@ the whole value of it rests on one property: a `NormalizationIssue` row exists w
 does not. If generation cannot produce a finding from an issue row, the framework is plumbing
 that reports nothing, and the gap it was built for stays invisible.
 
-NO CATALOG CONTROL IS SEEDED HERE. The controls themselves are control work and belong to the
-process that writes control prose; `PAN-COV-004` and its siblings are not in the catalog yet.
-The controls below are fixtures, built in the test, which is what lets the plumbing be
-exercised before any of it ships to a report.
+MOST OF THE CONTROLS BELOW ARE FIXTURES, built in the test, which is what lets the plumbing be
+exercised at shapes nothing ships. That is all this file held until 2026-12-09, when the first
+catalog control over this model landed: `PAN-COV-003` reports an object whose NAME appears where
+no reference to it is recognized, which is the second kind of gap this model can hold. Its own
+class at the foot of this file seeds the SHIPPED control rather than a fixture, because the thing
+most worth asserting about it is that its clause still matches the value Integrations writes -
+the two repositories agree on one string and nothing else enforces it.
 """
 
 from __future__ import annotations
@@ -26,12 +29,16 @@ from assessments.models import (
 from assessments.normalization_findings import generate_normalization_findings
 from assessments.search.exceptions import SearchSyntaxError
 from assessments.search.normalization_issue.compiler import FIELD_COMPILERS
+from assessments.tests._seed import seed_controls
 from optivedge_integrations.integrations.models import (
     Appliance,
     ApplianceGroup,
     EnforcementPoint,
     ManagementStation,
     NormalizationIssue,
+)
+from optivedge_integrations.integrations.platforms.pan_os.normalization.name_coverage import (
+    COVERAGE_SOURCE,
 )
 
 MODEL = "integrations.NormalizationIssue"
@@ -195,3 +202,103 @@ class NormalizationFindingTests(TestCase):
         """`raw_entry` holds the verbatim entry that failed. It is evidence a human reads, and
         a control that clauses on it would rest a verdict on an uncontracted payload shape."""
         self.assertNotIn("raw_entry", FIELD_COMPILERS)
+
+
+class NameCoverageControlTests(TestCase):
+    """PAN-COV-003, the shipped control, over the rows `name_coverage.py` writes.
+
+    THE RISK THIS CLASS COVERS IS A SHARED STRING ACROSS TWO REPOSITORIES. The control selects
+    its rows with `source eq "name coverage walk"`, and that value is written by
+    `pan_os/normalization/name_coverage.py::COVERAGE_SOURCE` in OptivEdgeIntegrations. Nothing
+    else holds the two in step: change the sentinel there and this control silently matches
+    nothing, which on a coverage control reads exactly like a clean estate - the failure mode
+    the whole family exists to prevent. So the constant is imported rather than retyped, and
+    compared against the catalog's own clause.
+    """
+
+    def setUp(self):
+        self.station = ManagementStation.objects.create(
+            station_type=ManagementStation.StationType.PAN_PANORAMA, hostname="pano.cov3")
+        self.appliance = Appliance.objects.create(
+            management_station=self.station,
+            appliance_group=ApplianceGroup.objects.create(
+                management_station=self.station, name="g-cov3",
+                group_type=ApplianceGroup.TYPE_STANDALONE),
+            serial_number="S-COV3", hostname="fw-cov3")
+        self.run = AssessmentRun.objects.create(
+            name="run", status=AssessmentRun.Status.RUNNING, started_at=timezone.now())
+        self.control = seed_controls(["PAN-COV-003"])[0]
+
+    def _issue(self, **kwargs):
+        fields = dict(
+            management_station=self.station, appliance=self.appliance,
+            kind="authentication profile", name="oep-prof-ldap",
+            severity=NormalizationIssue.Severity.WARNING,
+            disposition=NormalizationIssue.Disposition.KEPT,
+            reason=("The name 'oep-prof-ldap' (authentication profile, shared scope) appears in "
+                    "the merged configuration at 1 path(s) that the reference walk does not "
+                    "account for. Unaccounted paths: /shared/authentication-sequence/"
+                    "entry[oep-seq-admin]/authentication-profiles/member."),
+            node="authentication-profile/entry", source=COVERAGE_SOURCE,
+            raw_entry={"unaccounted_paths": ["/shared/authentication-sequence/"
+                                             "entry[oep-seq-admin]/authentication-profiles/"
+                                             "member"]},
+        )
+        fields.update(kwargs)
+        return NormalizationIssue.objects.create(**fields)
+
+    def _findings(self):
+        generate_normalization_findings(self.run)
+        return list(NormalizationFinding.objects.select_related("control"))
+
+    def test_the_catalog_clause_matches_the_value_integrations_writes(self):
+        """Read off both sides rather than asserted against a literal: a literal here would
+        agree with the catalog and with nothing on the writing end."""
+        clauses = self.control.queries.get(is_baseline=True).canonical_query["clauses"]
+        # ONE clause, and that is part of the claim: a second would mean the control selects its
+        # rows by something other than the writer's own marker. `validate_search_clause` fills in
+        # the text defaults, so the field and the value are read rather than the whole dict.
+        self.assertEqual(len(clauses), 1)
+        self.assertEqual((clauses[0]["field"], clauses[0]["op"], clauses[0]["value"]),
+                         ("source", "eq", COVERAGE_SOURCE))
+
+    def test_it_reports_a_reference_accounting_gap(self):
+        self._issue()
+
+        findings = self._findings()
+
+        self.assertEqual([(f.control.control_id, f.subject_name) for f in findings],
+                         [("PAN-COV-003", "oep-prof-ldap")])
+        summary = findings[0].summary
+        self.assertIn("where this assessment does not recognize a reference", summary)
+        self.assertIn("a floor rather than a total", summary)
+        # The path, because a reader cannot act on a count.
+        self.assertIn("authentication-profiles/member", summary)
+
+    def test_it_does_not_say_the_object_was_read_incompletely(self):
+        """The `kept` arm's sentence is "on data the normalizer could not read in full", and
+        that is FALSE here: the payload was read in full and what is incomplete is our set of
+        recognized referrer paths. The two arms share a disposition, which is why the prose
+        branches on `source`."""
+        self._issue()
+
+        summary = self._findings()[0].summary
+
+        self.assertNotIn("could not read in full", summary)
+        self.assertNotIn("does not exist downstream", summary)
+
+    def test_a_malformed_payload_row_is_not_reported_by_this_control(self):
+        """Both kinds of row live in one model and one tab. A coverage control that swept up
+        malformed-payload rows would report a gap in our reference accounting about an object
+        that never normalized at all, and its remediation - extend the referrer key set - would
+        be wrong for every one of them."""
+        self._issue(name="oep-in-scope")
+        NormalizationIssue.objects.create(
+            management_station=self.station, appliance=self.appliance,
+            kind="address object", name="oep-broken",
+            severity=NormalizationIssue.Severity.ERROR,
+            disposition=NormalizationIssue.Disposition.SKIPPED,
+            reason="the entry carried no ip-netmask",
+            node="address", source="show_merged_config")
+
+        self.assertEqual([f.subject_name for f in self._findings()], ["oep-in-scope"])
