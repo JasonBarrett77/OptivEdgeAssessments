@@ -104,10 +104,19 @@ FINDING_KINDS: tuple[FindingKind, ...] = (
                 m.Control.ControlType.COVERAGE, "coverage", "Assessment Coverage",
                 "address objects",
                 "address object"),
+    # "UNREADABLE" WAS EXACT AND STOPPED BEING SO ON 2026-12-09. Every row of this model was a
+    # payload entry nobody could read until PAN-COV-003 landed, and that control's rows are
+    # objects which normalized perfectly: the entry was read in full, and what is incomplete is
+    # the set of places this assessment recognizes a reference to it. This value is printed AS IT
+    # STANDS into the Occurrences line, so "across 1 unreadable configuration entries" would tell
+    # a client something untrue about their configuration in the one sentence of the block that
+    # counts things. "Unresolved" is what both kinds share and is the narrowest word covering
+    # them - a malformed entry is one whose reading was never resolved, a name-coverage row one
+    # whose referrer set was not.
     FindingKind(m.NormalizationFinding, "normalization_issue",
                 m.Control.ControlType.NORMALIZATION, "normalization issue", "Assessment Coverage",
-                "unreadable configuration entries",
-                "unreadable configuration entry"),
+                "unresolved configuration entries",
+                "unresolved configuration entry"),
     FindingKind(m.ManagementInterfaceFinding, "management_interface",
                 m.Control.ControlType.MANAGEMENT_INTERFACE, "management interface", "Management Interface",
                 "management interfaces"),
