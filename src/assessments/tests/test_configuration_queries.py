@@ -929,6 +929,94 @@ class SaveQueryOntoAControlTests(TestCase):
             [("binding_count", "gt", 2)])
 
 
+class StartFromASavedQueryTests(TestCase):
+    """Open a control's saved query here, then use it as the starting point for another one.
+
+    THE ROUTE AN ASSESSOR TAKES TO CALIBRATE: the eye icon in a control's Related Queries table
+    sends them to `?control_query=<pk>`, which applies that query to real rows; from there the
+    next press should open the builder ON it. Jason, 2026-12-07: *"From here, clicking Edit
+    query or refine from selected rows just starts a new, blank query. The goal is to start a
+    new query using 6770 as the starting point in the query builder view."*
+
+    The builder could always LOAD a saved query - `?control_query=<pk>&edit_search=1` has worked
+    since the parameter existed - so what these pin is the LINK, which was hand-built from
+    `search_state` alone and dropped the only parameter naming the query on screen.
+    """
+
+    def setUp(self):
+        self.station = ManagementStation.objects.create(
+            station_type=ManagementStation.StationType.PAN_PANORAMA, hostname="pano.start")
+        self.group = ApplianceGroup.objects.create(
+            management_station=self.station, name="g-start",
+            group_type=ApplianceGroup.TYPE_STANDALONE)
+        for hostname, name, bound in (("fw-a", "orphan", 0), ("fw-a", "busy", 4)):
+            make_profile(self.station, self.group, hostname, name, bound)
+        self.url = reverse("assessment_configuration_object", args=["network", "interface-mgmt"])
+        self.query = {"model": MODEL, "operator": "and", "clauses": [
+            {"field": "binding_count", "op": "eq", "value": 0}]}
+        self.control = Control.objects.create(
+            control_id="PAN-TEST-004", name="Profiles should be bound",
+            control_type=Control.ControlType.INTERFACE_MANAGEMENT_PROFILE,
+            description="Prototype.", default_severity=Control.Severity.MEDIUM,
+            target_model=MODEL)
+        self.baseline = ControlQuery.objects.create(
+            control=self.control, name="Baseline", is_baseline=True, is_active=True,
+            canonical_query=self.query)
+
+    def test_the_builder_link_keeps_the_query_the_page_is_showing(self):
+        """The defect itself: the href rendered as a bare `?edit_search=1`, so the press threw
+        away the query it was standing on."""
+        response = self.client.get(f"{self.url}?control_query={self.baseline.pk}")
+
+        self.assertEqual(response.status_code, 200)
+        link = response.context["edit_search_url"]
+        self.assertIn(f"control_query={self.baseline.pk}", link)
+        self.assertIn("edit_search=1", link)
+        # Asserted on the RENDERED href as well, because the context value is no use to a
+        # reader if the button stops reading it: `&` is escaped in an attribute.
+        self.assertIn(f'href="{link.replace("&", "&amp;")}"', response.content.decode())
+
+    def test_following_that_link_opens_the_builder_on_the_saved_query(self):
+        """End to end, as a reader does it: land on the query, press the button, and the
+        builder is holding the clauses rather than nothing."""
+        link = self.client.get(
+            f"{self.url}?control_query={self.baseline.pk}").context["edit_search_url"]
+
+        response = self.client.get(link)
+
+        self.assertTrue(response.context["edit_search_open"])
+        payload = json.loads(response.context["search_payload"])
+        self.assertEqual(
+            [(c["field"], c["op"], c["value"]) for c in payload["clauses"]],
+            [("binding_count", "eq", 0)])
+
+    def test_a_previewed_control_is_kept_by_the_link_too(self):
+        """`?control=<pk>` names a query the same way, and carries the control that the save
+        action needs - so dropping it cost the control as well as the clauses."""
+        response = self.client.get(f"{self.url}?control={self.control.pk}")
+
+        self.assertIn(f"control={self.control.pk}", response.context["edit_search_url"])
+
+    def test_the_page_number_is_not_carried_into_the_builder(self):
+        """A parameter that opens a panel is not a reason to stay on page 4 of the rows."""
+        response = self.client.get(f"{self.url}?control_query={self.baseline.pk}&page=1")
+
+        self.assertNotIn("page=", response.context["edit_search_url"])
+
+    def test_refining_with_nothing_ticked_returns_to_the_page_as_it_was(self):
+        """The same loss by another door: `build_from_selection` rebuilt the way back from
+        `search_state` alone, so an early press on a `?control_query=` page landed on a bare
+        page with no query on it."""
+        response = self.client.post(self.url, {
+            "build_from_selection": "1",
+            "search": json.dumps(self.query),
+            "search_state": "",
+        }, QUERY_STRING=f"control_query={self.baseline.pk}")
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(f"control_query={self.baseline.pk}", response["Location"])
+
+
 class BuildQueryFromSelectionTests(TestCase):
     """Tick rows, press the button, get a query those rows satisfy.
 

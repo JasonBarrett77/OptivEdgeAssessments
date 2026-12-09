@@ -34,7 +34,11 @@ the fields and their operators are typed into the template a second time.
             {% if search_query %}{{ search_summary }}{% else %}<span class="text-slate-400">No query applied</span>{% endif %}
         </div>
         {% endif %}
-        <a href="?{% if search_state_token %}search_state={{ search_state_token }}&amp;{% endif %}edit_search=1"
+        {% comment %}
+        `edit_search_url` carries the whole URL, so arriving by `?control_query=<pk>` opens the
+        builder ON that query instead of on nothing (Jason, 2026-12-07).
+        {% endcomment %}
+        <a href="{{ edit_search_url }}"
            class="inline-flex h-8 shrink-0 items-center gap-1.5 border border-slate-300 bg-white px-3 text-[12px] font-medium text-slate-700 transition-colors hover:bg-slate-50">
             {% lucide "list-checks" class="h-3.5 w-3.5 shrink-0" %}
             {% if search_query %}Edit query{% else %}Build a query{% endif %}

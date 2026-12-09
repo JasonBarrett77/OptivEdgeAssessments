@@ -219,6 +219,29 @@ def _default_query_for_control(control):
     return default_security_rule_search_query()
 
 
+def build_query_string_with(request, **params_to_set):
+    """The URL as it stands, with these parameters set - the companion to the one below.
+
+    WHAT IT IS FOR: a link that turns something ON without throwing away what identifies the
+    page. The builder's own open link was hand-built from `search_state` alone, so arriving by
+    `?control_query=<pk>` - which is where the eye icon in a control's Related Queries table
+    sends you - produced `?edit_search=1` and opened the builder EMPTY, on a page that was
+    showing the query. Jason, 2026-12-07: *"The goal is to start a new query using 6770 as the
+    starting point in the query builder view."*
+
+    `page` is dropped because a parameter that opens a panel is not a reason to stay on page 4
+    of the rows behind it.
+    """
+    params = request.GET.copy()
+    params.pop("page", None)
+    for key, value in params_to_set.items():
+        params[key] = value
+    encoded = params.urlencode()
+    if not encoded:
+        return request.path
+    return f"{request.path}?{encoded}"
+
+
 def build_query_string_without(request, *keys_to_remove):
     params = request.GET.copy()
     for key in keys_to_remove:
@@ -1583,8 +1606,13 @@ class ConfigurationObjectView(TemplateView):
         spec = config_results.RESULTS[obj.slug]
         pks = [pk for pk in request.POST.getlist("selected") if pk.isdigit()]
         applied = self.request.POST.get("search") or ""
-        back = f"{here}?search_state={request.POST['search_state']}" \
-            if request.POST.get("search_state") else here
+        # WHERE AN UNTICKED PRESS GOES: back to the page as it was. A form with no `action`
+        # posts to the current URL, so `request.GET` still holds what was naming the query -
+        # `control_query`, `control` or `search_state`. Rebuilding this from `search_state`
+        # alone sent a reader who pressed the button too early to a page with no query on it
+        # at all (Jason, 2026-12-07).
+        back = build_query_string_with(request, **({"search_state": request.POST["search_state"]}
+                                                   if request.POST.get("search_state") else {}))
         if not pks:
             return HttpResponseRedirect(back)
 
@@ -1748,6 +1776,13 @@ class ConfigurationObjectView(TemplateView):
                 f"{reverse('assessment_security_rule_plain_language')}?search_state={token}"
                 if prompt_text else ""),
             "edit_search_open": self.request.GET.get("edit_search") == "1",
+            # OPENING THE BUILDER KEEPS WHATEVER NAMED THE QUERY ON SCREEN. Built from the
+            # whole URL rather than from `search_state`, because `control_query` and `control`
+            # name a query just as well and the hand-built href dropped both - see
+            # `build_query_string_with`. `test_edit_search_can_preload_saved_control_query`
+            # has always proved `?control_query=<pk>&edit_search=1` loads the builder; what
+            # was missing was a link that goes there.
+            "edit_search_url": build_query_string_with(self.request, edit_search="1"),
             "edit_search_close_url": build_query_string_without(self.request, "edit_search"),
             "clear_search_url": build_query_string_without(
                 self.request, "search_state", "control_query", "control", "edit_search"),
