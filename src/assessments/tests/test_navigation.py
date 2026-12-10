@@ -44,6 +44,10 @@ NON_PAGE_URL_NAMES = {
     "assessment_control_query_create",
     "assessment_control_query_update",
     "assessment_control_query_delete",
+    # Clears the stored Claude API key, then redirects to the settings page, which IS covered.
+    # Its own URL rather than a blank field on the settings form, so removing a key is
+    # deliberate - see QueryWriterSettingsForm.clean_api_key.
+    "assessment_query_writer_remove_key",
 }
 
 

@@ -119,6 +119,17 @@ the fields and their operators are typed into the template a second time.
     </div>
     {% endif %}
 
+    {% if writer_notes %}
+    {% comment %}
+    What the AI query writer assumed in order to write this query. Above the rows, because
+    these rows are what somebody will read as findings about a customer's firewall, and an
+    assumption they cannot see is one they cannot correct.
+    {% endcomment %}
+    <div class="mb-2 shrink-0 border border-blue-200 bg-blue-50 px-2 py-1.5 text-[11px] text-slate-700">
+        <span class="font-medium text-slate-900">Written by Claude:</span> {{ writer_notes }}
+    </div>
+    {% endif %}
+
     {% if not total_count %}
     <div class="px-4 py-8 text-center text-sm text-slate-500">
         Nothing has been normalized yet.
@@ -335,6 +346,19 @@ person who has learned one should not have to learn this one.
                             class="inline-flex h-8 items-center justify-center border border-slate-200 bg-white px-3 text-sm font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500/20"
                         >
                             Edit Prompt
+                        </a>
+                        {% else %}
+                        {% comment %}
+                        No prompt produced this query, so there is nothing to edit - but this
+                        is the page somebody is on when they decide the query is too fiddly to
+                        build by hand. Without this the writer is only reachable from the
+                        sidebar, with the object already forgotten.
+                        {% endcomment %}
+                        <a
+                            href="{{ query_writer_url }}"
+                            class="inline-flex h-8 items-center justify-center border border-slate-200 bg-white px-3 text-sm font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500/20"
+                        >
+                            Ask AI
                         </a>
                         {% endif %}
                         <a

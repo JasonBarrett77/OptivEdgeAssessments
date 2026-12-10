@@ -110,6 +110,15 @@ class ConfigurationSearchState(models.Model):
     model_label = models.CharField(max_length=128)
     query_text = models.TextField(blank=True)
     canonical_query = models.JSONField(default=dict)
+    #: What the AI query writer assumed, when the query came from it. Shown above the query on
+    #: the builder page.
+    #:
+    #: ON THE ROW RATHER THAN IN A FLASH MESSAGE, which was the obvious place and does not
+    #: work here: `base.html` lives in the OptivEdge base package and renders no messages, so
+    #: one set on the redirect would be stored and never shown. On the row it also survives a
+    #: reload and a bookmark, which a flash message would not - and somebody who opens a query
+    #: a colleague sent them gets the assumptions with it.
+    writer_notes = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -6379,3 +6388,81 @@ class PolicyRuleSettingsFindingControlQuery(FindingControlQueryBase):
 
     def __str__(self) -> str:
         return f"{self.policy_rule_settings_finding_id} <- {self.control_query_id}"
+
+
+class QueryWriterSettings(models.Model):
+    """Where the Claude API key for the AI query writer lives.
+
+    ONE ROW, enforced. `singleton()` is the only way the app reads it, and `pk` is pinned to 1
+    on save, so a second row cannot appear and leave two keys with no way to tell which one a
+    request used.
+
+    WHERE THE KEY SITS, said plainly because it matters: in this column, in plaintext, in
+    `db.sqlite3` in the working tree. Jason chose a settings page over an environment variable
+    on 2026-12-10, having been shown that tradeoff. Nothing here encrypts it - storing a
+    reversible ciphertext beside its key in the same database would be theatre, not security.
+    What the app does instead is never print it: `masked_api_key` is what every page and every
+    log line gets, and the real value is read only by the code making the request.
+
+    NOT an environment variable fallback. The alternative Jason was offered read the
+    environment first and this row second; he picked this row alone. A silent fallback would
+    also make "which credential did that request use" unanswerable from inside the app.
+    """
+
+    class Effort(models.TextChoices):
+        LOW = "low", "Low"
+        MEDIUM = "medium", "Medium"
+        HIGH = "high", "High"
+        XHIGH = "xhigh", "Extra high"
+        MAX = "max", "Maximum"
+
+    api_key = models.CharField(
+        max_length=255, blank=True, default="",
+        help_text="Claude API key. Stored in this database in plaintext.")
+    model_name = models.CharField(
+        max_length=100, blank=True, default="",
+        help_text="Leave blank to use the model this feature is written against.")
+    effort = models.CharField(
+        max_length=20, blank=True, default="",
+        help_text="How hard Claude works on a query. Leave blank for the default.")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "query writer settings"
+        verbose_name_plural = "query writer settings"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def singleton(cls) -> "QueryWriterSettings":
+        """The one row, created unset on first read.
+
+        `get_or_create` rather than `get`: the settings page has to render before anybody has
+        saved anything, and an unset row reads exactly like a missing one through
+        `is_configured`.
+        """
+        settings_row, _created = cls.objects.get_or_create(pk=1)
+        return settings_row
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.api_key.strip())
+
+    @property
+    def masked_api_key(self) -> str:
+        """What every page and log line gets instead of the key.
+
+        Shows the last four characters only, and only when there are enough characters that
+        four of them do not substantially reveal it.
+        """
+        key = self.api_key.strip()
+        if not key:
+            return ""
+        if len(key) <= 12:
+            return "*" * len(key)
+        return f"{'*' * 8}{key[-4:]}"
+
+    def __str__(self) -> str:
+        return "configured" if self.is_configured else "not configured"

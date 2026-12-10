@@ -1662,6 +1662,7 @@ class ConfigurationObjectView(TemplateView):
         node = None
         error = ""
         prompt_text = ""
+        writer_notes = ""
 
         token = self.request.GET.get("search_state", "")
         if token:
@@ -1683,6 +1684,10 @@ class ConfigurationObjectView(TemplateView):
                     # state rather than on the object, so nothing here needs to know which
                     # pages have a plain-language front end.
                     prompt_text = state.query_text
+                    # What the AI query writer assumed, when the query came from it. On the
+                    # row rather than in a flash message because `base.html` renders none -
+                    # see the field's own comment on ConfigurationSearchState.
+                    writer_notes = state.writer_notes
 
         control_query_id = self.request.GET.get("control_query")
         # WHICH CONTROL "SAVE QUERY" SHOULD LAND ON. Held apart from `control_preview`, which
@@ -1783,9 +1788,18 @@ class ConfigurationObjectView(TemplateView):
             # Filled in below from the previewed control, when there is one and no query of
             # the reader's own.
             "search_error": error,
+            # EDIT PROMPT comes back with the words that produced this query. ASK AI is the
+            # way in when there are none yet. Both carry `?model=`, which is what generalized
+            # this from security rules to all 75 searchable objects on 2026-12-10: the page
+            # used to be the retired security-rules URL with no model in it, so the button was
+            # only ever correct on one page.
             "plain_language_edit_url": (
-                f"{reverse('assessment_security_rule_plain_language')}?search_state={token}"
+                f"{reverse('assessment_query_writer')}"
+                f"?model={obj.search_model}&search_state={token}"
                 if prompt_text else ""),
+            "query_writer_url": (
+                f"{reverse('assessment_query_writer')}?model={obj.search_model}"),
+            "writer_notes": writer_notes,
             "edit_search_open": self.request.GET.get("edit_search") == "1",
             # OPENING THE BUILDER KEEPS WHATEVER NAMED THE QUERY ON SCREEN. Built from the
             # whole URL rather than from `search_state`, because `control_query` and `control`

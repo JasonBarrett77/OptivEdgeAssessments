@@ -145,14 +145,27 @@ SIDEBAR_SECTION = [
         "order": 100,
         "active_names": {
             "assessment_security_rule_plain_language",
+            "assessment_query_writer",
+            "assessment_query_writer_settings",
         },
         "items": [
             {
-                "label": "Plain-Language Query",
-                "href": "/assessments/security-rules/plain-language/",
+                "label": "AI Query Writer",
+                "href": "/assessments/query-writer/",
                 "icon": "wand-sparkles",
                 "active_names": {
                     "assessment_security_rule_plain_language",
+                    "assessment_query_writer",
+                },
+            },
+            {
+                "label": "Query Writer Settings",
+                "href": "/assessments/query-writer/settings/",
+                # `settings`, not `key-round`: the OptivEdge icon set has 19 icons and a
+                # name it does not hold raises FileNotFoundError when the page renders.
+                "icon": "settings",
+                "active_names": {
+                    "assessment_query_writer_settings",
                 },
             },
         ],

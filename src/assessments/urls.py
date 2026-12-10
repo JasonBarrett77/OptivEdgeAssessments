@@ -8,7 +8,11 @@ from assessments.catalog_views import (
     CatalogRefreshSeedView,
     CatalogSeedDownloadView,
 )
-from assessments.plain_language.views import PlainLanguageSecurityRuleQueryView
+from assessments.plain_language.views import (
+    QueryWriterKeyRemoveView,
+    QueryWriterSettingsView,
+    QueryWriterView,
+)
 from assessments.views import (
     ControlCreateView,
     SystemView,
@@ -216,9 +220,28 @@ urlpatterns = [
         ControlDeleteView.as_view(),
         name="assessment_control_delete",
     ),
+    # The query writer, for any searchable model: the page reads ?model=<label>. It was
+    # security-rules-only and under that model's URL until 2026-12-10, when it was generalized
+    # to all 75; the old name is kept pointing at the same view so a bookmark still works, and
+    # with no model named the page falls back to security rules.
+    path(
+        "query-writer/",
+        QueryWriterView.as_view(),
+        name="assessment_query_writer",
+    ),
+    path(
+        "query-writer/settings/",
+        QueryWriterSettingsView.as_view(),
+        name="assessment_query_writer_settings",
+    ),
+    path(
+        "query-writer/settings/remove-key/",
+        QueryWriterKeyRemoveView.as_view(),
+        name="assessment_query_writer_remove_key",
+    ),
     path(
         "security-rules/plain-language/",
-        PlainLanguageSecurityRuleQueryView.as_view(),
+        QueryWriterView.as_view(),
         name="assessment_security_rule_plain_language",
     ),
 ]

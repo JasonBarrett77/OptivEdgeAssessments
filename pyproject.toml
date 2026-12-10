@@ -25,6 +25,20 @@ dependencies = [
     # It was already in the venv at 1.2.0 and undeclared, which is how a build worked on this
     # machine and would have failed on a fresh install.
     "python-docx>=1.1",
+    # The query writer. Jason asked on 2026-12-10 for a plain-language query feature backed by
+    # Claude, replacing an OpenAI path that had been in the tree since before the src/ layout
+    # and could not run: its key came from `_scratch.openai_key`, a module that does not exist
+    # here, so every submit raised ModuleNotFoundError behind a wired-up sidebar link.
+    #
+    # The official SDK rather than hand-rolled HTTP. The retired OpenAI client was raw urllib
+    # and owned its own retry, error parsing and output-text extraction - about 60 lines that
+    # the SDK does, and does better: it retries what retrying can help, and raises typed
+    # errors that the view can tell apart.
+    #
+    # Floor is 2.19, not 1.0: the request this sends needs `fallbacks` and `betas` on
+    # `client.beta.messages.create`, and `output_config` carrying both `effort` and
+    # `format`. Introspected on 2.19.0; a 1.x would import and then fail on the call.
+    "anthropic>=2.19,<3",
 ]
 
 [project.scripts]
