@@ -41,9 +41,8 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-import anthropic
-
 from assessments.plain_language.exceptions import (
+    QueryWriterNotConfiguredError,
     QueryWriterRefusedError,
     QueryWriterRequestError,
 )
@@ -61,6 +60,33 @@ MAX_TOKENS = 16000
 
 #: Routes a safety decline to another model by category, so no model list is maintained here.
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+def _load_sdk():
+    """Import the Anthropic SDK at call time, never at module import time.
+
+    THE SITE WILL NOT LOAD OTHERWISE. This module is reached from the URLconf -
+    `urls.py` imports `plain_language/views.py`, which imports this - so a module-level
+    `import anthropic` makes the package a hard dependency of every page in the app,
+    including the ones that have nothing to do with writing a query.
+
+    Jason hit this on 2026-12-10 in an environment with no `anthropic` installed: `manage.py
+    migrate` died inside Django's URL check with ModuleNotFoundError, before it reached a
+    single migration. His requirement, in his words, is that the library not load until an
+    API key is defined - and that is what deferring it here achieves, because the only
+    caller, `views._build_client`, constructs a client only after `is_configured` passes.
+
+    Restricted environments are the point of Copy Prompt, so the error says to use it rather
+    than only reporting that an import failed.
+    """
+    try:
+        import anthropic
+    except ImportError as exc:
+        raise QueryWriterNotConfiguredError(
+            "The anthropic package is not installed in this environment, so a query cannot "
+            "be written here. Use Copy Prompt and paste the answer into the builder instead."
+        ) from exc
+    return anthropic
 
 
 @dataclass(frozen=True)
@@ -94,7 +120,9 @@ class ClaudeQueryWriterClient:
             raise QueryWriterRequestError("No Claude API key was supplied.")
         self.model = model or DEFAULT_MODEL
         self.effort = effort or DEFAULT_EFFORT
-        self._client = anthropic.Anthropic(api_key=api_key, timeout=timeout_seconds)
+        # Held on the instance so the error classes below resolve without a second import.
+        self._sdk = _load_sdk()
+        self._client = self._sdk.Anthropic(api_key=api_key, timeout=timeout_seconds)
 
     def generate_structured_json(
         self,
@@ -103,6 +131,7 @@ class ClaudeQueryWriterClient:
         user_prompt: str,
         response_format: dict[str, Any],
     ) -> QueryWriterReply:
+        sdk = self._sdk
         try:
             response = self._client.beta.messages.create(
                 model=self.model,
@@ -123,26 +152,26 @@ class ClaudeQueryWriterClient:
                 ],
                 messages=[{"role": "user", "content": user_prompt}],
             )
-        except anthropic.AuthenticationError as exc:
+        except sdk.AuthenticationError as exc:
             raise QueryWriterRequestError(
                 "Claude rejected the API key. Check it on the AI Query Writer settings page."
             ) from exc
-        except anthropic.PermissionDeniedError as exc:
+        except sdk.PermissionDeniedError as exc:
             raise QueryWriterRequestError(
                 "The API key is valid but not permitted to use this model."
             ) from exc
-        except anthropic.RateLimitError as exc:
+        except sdk.RateLimitError as exc:
             raise QueryWriterRequestError(
                 "Claude is rate limiting this key. Try again in a moment."
             ) from exc
-        except anthropic.APIConnectionError as exc:
+        except sdk.APIConnectionError as exc:
             # The restricted environments Jason named land here. Say what to do instead
             # rather than only that it failed.
             raise QueryWriterRequestError(
                 "Could not reach Claude from this machine. Use Copy Prompt and paste the "
                 "answer into the builder instead."
             ) from exc
-        except anthropic.APIStatusError as exc:
+        except sdk.APIStatusError as exc:
             raise QueryWriterRequestError(
                 f"Claude returned an error ({exc.status_code}): {exc.message}"
             ) from exc

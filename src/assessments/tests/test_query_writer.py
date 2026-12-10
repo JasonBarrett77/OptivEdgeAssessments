@@ -10,7 +10,12 @@ what the SDK would be called with and asserts on it.
 
 from __future__ import annotations
 
+import importlib
 import json
+import re
+import sys
+from pathlib import Path
+from unittest import mock
 
 from django.test import TestCase
 from django.urls import reverse
@@ -25,6 +30,7 @@ from assessments.plain_language.client import (
 from assessments.plain_language.exceptions import (
     PlainLanguageQueryError,
     QueryWriterInvalidQueryError,
+    QueryWriterNotConfiguredError,
     QueryWriterRefusedError,
     QueryWriterRequestError,
 )
@@ -46,6 +52,7 @@ from assessments.plain_language.translator import (
     build_prompts,
     write_query,
 )
+from assessments.plain_language.client import ClaudeQueryWriterClient
 from assessments.search.compiler import compile_predicate
 from assessments.search.exceptions import SearchSyntaxError
 from assessments.search.registry import MODEL_REGISTRY
@@ -820,6 +827,60 @@ class RequestShapeTests(TestCase):
     def test_a_missing_key_is_refused_at_construction(self):
         with self.assertRaises(QueryWriterRequestError):
             ClaudeQueryWriterClient(api_key="")
+
+
+class SdkIsNotLoadedUntilItIsNeededTests(TestCase):
+    """Jason, 2026-12-10: "I'd prefer the library not load until an api-key is defined."
+
+    It was worse than a preference. `urls.py` imports `plain_language/views.py`, which
+    imports `client.py` - so a module-level `import anthropic` made the package a hard
+    requirement of every page in the app. In an environment without it, `manage.py migrate`
+    died inside Django's URL check before it reached a single migration.
+    """
+
+    def test_no_module_in_the_app_imports_the_sdk_at_module_level(self):
+        """A static guard, because the cost of regressing this is the whole site.
+
+        An import inside a function is fine - that is the fix. An import at column zero is
+        the defect, wherever it reappears.
+        """
+        app_root = Path(__file__).resolve().parent.parent
+        offenders = []
+        for path in sorted(app_root.rglob("*.py")):
+            for number, line in enumerate(
+                path.read_text().splitlines(), start=1
+            ):
+                if re.match(r"^(import anthropic|from anthropic)\b", line):
+                    offenders.append(f"{path.relative_to(app_root)}:{number}")
+        self.assertEqual(
+            offenders,
+            [],
+            "the SDK must be imported inside a function, not at module level: "
+            f"{offenders}",
+        )
+
+    def test_the_url_configuration_loads_without_the_sdk_installed(self):
+        """The failure Jason actually hit, as a test."""
+        with mock.patch.dict(sys.modules, {"anthropic": None}):
+            reloaded = importlib.reload(
+                importlib.import_module("assessments.plain_language.client")
+            )
+            self.assertTrue(hasattr(reloaded, "ClaudeQueryWriterClient"))
+        # Put the real module back for everything that follows.
+        importlib.reload(importlib.import_module("assessments.plain_language.client"))
+
+    def test_building_a_client_without_the_sdk_says_to_use_copy_prompt(self):
+        """Restricted environments are what Copy Prompt is for, so the error names it."""
+        with mock.patch.dict(sys.modules, {"anthropic": None}):
+            with self.assertRaises(QueryWriterNotConfiguredError) as caught:
+                ClaudeQueryWriterClient(api_key="sk-ant-not-a-real-key")
+        self.assertIn("Copy Prompt", str(caught.exception))
+
+    def test_copy_prompt_needs_no_sdk_at_all(self):
+        """The whole point: the restricted path does not touch the library."""
+        with mock.patch.dict(sys.modules, {"anthropic": None}):
+            prompts = build_prompts(ADDRESS_MODEL, "external dynamic lists never fetched")
+            self.assertIn("THE MODEL IS: " + ADDRESS_MODEL, prompts.as_copyable_text())
 
 
 class SettingsModelTests(TestCase):
