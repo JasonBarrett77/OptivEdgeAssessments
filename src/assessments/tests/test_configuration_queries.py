@@ -1241,3 +1241,227 @@ class IncludeAnyTests(TestCase):
 
         self.assertTrue(loaded.context["search_query"]["clauses"][0]["include_any"])
         self.assertIn("include_any", loaded.context["search_payload"])
+
+
+class PastedQueryJsonTests(TestCase):
+    """JSON goes INTO the builder now, not just out of it - and is checked on the way to the row.
+
+    Jason, 2026-12-07: *"some of the queries can get complicated, and I plan to use an AI
+    session to write queries. It would be advantageous if I had the ability to edit the query
+    json directly, so I can copy/paste between the chat session and the query editor."* The
+    panel existed and was `readonly`, so the copy worked one way.
+
+    THE FORM WAS THE RISK, NOT THE TEXTAREA. `canonical_query` is a JSONField, so Django turns
+    pasted text into a dict before `clean_canonical_query` runs, and the `isinstance(value,
+    dict)` branch returned it UNTOUCHED - no field name checked, no operator checked, no model
+    checked - while the string branch went through `parse_search_payload`, which validates. The
+    path an operator actually uses was the unvalidated one. Measured 2026-12-09 by POSTing to
+    the form: a made-up field, a made-up operator, an empty clause list and a nested group
+    carrying its own `model` key all saved clean, and a query saved that way contributes
+    nothing to a run while looking accepted - the run reports only HOW MANY queries failed to
+    compile, never which.
+    """
+
+    def setUp(self):
+        self.control = Control.objects.create(
+            control_id="PAN-TEST-010", name="Profiles should be bound",
+            control_type=Control.ControlType.INTERFACE_MANAGEMENT_PROFILE,
+            description="Prototype.", default_severity=Control.Severity.MEDIUM,
+            target_model=MODEL)
+        self.url = reverse("assessment_control_query_create")
+
+    def _post(self, query, **overrides):
+        payload = {
+            "control": self.control.pk,
+            "name": "Pasted",
+            "short_description": "From a chat session.",
+            "canonical_query": json.dumps(query),
+            "is_active": "on",
+        }
+        payload.update(overrides)
+        return self.client.post(self.url, payload)
+
+    def _form_errors(self, response):
+        form = response.context["form"]
+        return [str(e) for errors in form.errors.values() for e in errors]
+
+    def test_a_well_formed_pasted_query_still_saves(self):
+        """The control case. Without it every assertion below could pass on a form that
+        refuses everything."""
+        response = self._post({"model": MODEL, "operator": "and", "clauses": [
+            {"field": "binding_count", "op": "eq", "value": 0}]})
+
+        self.assertEqual(response.status_code, 302)
+        saved = ControlQuery.objects.get(name="Pasted")
+        self.assertEqual(saved.canonical_query["clauses"][0]["field"], "binding_count")
+
+    def test_a_field_the_model_does_not_have_is_refused(self):
+        """The one that matters most for an AI-written query: a plausible-looking field name
+        that this model has never had. It used to save clean and match nothing."""
+        response = self._post({"model": MODEL, "operator": "and", "clauses": [
+            {"field": "binding_kount", "op": "eq", "value": 0}]})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(ControlQuery.objects.filter(name="Pasted").exists())
+        self.assertTrue(any("binding_kount" in e for e in self._form_errors(response)),
+                        self._form_errors(response))
+
+    def test_an_operator_the_field_does_not_offer_is_refused(self):
+        response = self._post({"model": MODEL, "operator": "and", "clauses": [
+            {"field": "binding_count", "op": "sorta_like", "value": 0}]})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(ControlQuery.objects.filter(name="Pasted").exists())
+        self.assertTrue(any("sorta_like" in e for e in self._form_errors(response)),
+                        self._form_errors(response))
+
+    def test_a_nested_group_carrying_its_own_model_is_refused(self):
+        """`model` belongs to the root only, and a nested one is the single easiest mistake to
+        make when writing this JSON by hand or by prompt."""
+        response = self._post({"model": MODEL, "operator": "and", "clauses": [
+            {"model": MODEL, "operator": "or", "clauses": [
+                {"field": "binding_count", "op": "eq", "value": 0}]}]})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(ControlQuery.objects.filter(name="Pasted").exists())
+
+    def test_an_unsupported_clause_key_is_refused(self):
+        response = self._post({"model": MODEL, "operator": "and", "clauses": [
+            {"field": "binding_count", "op": "eq", "value": 0, "comment": "why"}]})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(ControlQuery.objects.filter(name="Pasted").exists())
+        self.assertTrue(any("comment" in e for e in self._form_errors(response)),
+                        self._form_errors(response))
+
+    def test_the_payload_is_stored_exactly_as_it_arrived(self):
+        """VALIDATED FOR THE SIDE EFFECT, NOT FOR ITS RETURN VALUE.
+        `validate_search_payload` hands back a normalized copy spelling out `negated`,
+        `case_sensitive` and `include_any` on every clause, and storing that copy would be
+        wrong: `controls_catalog/drift.py` hashes `canonical_query` raw through
+        `json.dumps(..., sort_keys=True)`, and the shipped catalogue stores clauses compactly -
+        so a query saved verbosely here would hash differently from the identical query in
+        `seed.json` and report drift that does not exist."""
+        given = {"model": MODEL, "operator": "and", "clauses": [
+            {"field": "binding_count", "op": "eq", "value": 0}]}
+        self._post(given)
+
+        self.assertEqual(ControlQuery.objects.get(name="Pasted").canonical_query, given)
+
+    def test_an_unwritten_draft_can_still_be_saved(self):
+        """`views._default_query_for_control` opens the create form on a root group with NO
+        clauses, so every from-scratch query passes through that state. Refusing it would mean
+        a new query could not be saved before its first clause existed. Such a query does match
+        every row, which is worth refusing somewhere - that is a separate decision and is on
+        the board."""
+        response = self._post({"model": MODEL, "operator": "and", "clauses": []})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(ControlQuery.objects.get(name="Pasted").canonical_query["clauses"], [])
+
+    def test_a_nested_empty_group_is_still_refused(self):
+        """The draft allowance is about emptiness AT THE ROOT. Nothing produces a nested empty
+        group by opening a form, so it is a mistake rather than a starting point."""
+        response = self._post({"model": MODEL, "operator": "and", "clauses": [
+            {"operator": "or", "clauses": []}]})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(ControlQuery.objects.filter(name="Pasted").exists())
+
+    def test_a_draft_naming_a_model_nobody_has_heard_of_is_refused(self):
+        """The draft path skips clause validation, not model validation."""
+        response = self._post({"model": "integrations.NotAThing",
+                               "operator": "and", "clauses": []})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(ControlQuery.objects.filter(name="Pasted").exists())
+
+    def test_case_sensitive_survives_the_save(self):
+        """The third optional clause key, and the only one the visual builder has no control
+        for - so it was dropped on every round trip through `serialise`. Nothing shipped uses
+        it, which is why this was latent rather than live, but a pasted query that sets it
+        would have lost it between the paste and the row."""
+        self._post({"model": MODEL, "operator": "and", "clauses": [
+            {"field": "name", "op": "contains", "value": "Mgmt", "case_sensitive": True}]})
+
+        clause = ControlQuery.objects.get(name="Pasted").canonical_query["clauses"][0]
+        self.assertEqual(clause["case_sensitive"], True)
+
+    def test_the_json_panel_is_editable(self):
+        """The textarea itself. It carried `readonly`, which is what made the paste impossible,
+        and a reader cannot tell from the context that the attribute is gone."""
+        station = ManagementStation.objects.create(
+            station_type=ManagementStation.StationType.PAN_PANORAMA, hostname="pano.paste")
+        group = ApplianceGroup.objects.create(
+            management_station=station, name="g-paste",
+            group_type=ApplianceGroup.TYPE_STANDALONE)
+        make_profile(station, group, "fw-p", "p1", 0)
+        url = reverse("assessment_configuration_object", args=["network", "interface-mgmt"])
+
+        body = self.client.get(f"{url}?edit_search=1").content.decode()
+
+        panel = re.search(r'<textarea\s+id="query-json-preview".*?>', body, re.S)
+        self.assertIsNotNone(panel, "the JSON panel is not on the page")
+        self.assertNotIn("readonly", panel.group(0))
+
+
+class SaveLandsOnTheControlTests(TestCase):
+    """Which control "Save Query" opens with selected, on both halves of the calibration path.
+
+    The hidden `control` field is what `ControlQueryCreateView.get_selected_control` reads, and
+    it used to be emitted only when a control was being PREVIEWED (`?control=<pk>`). Arriving by
+    `?control_query=<pk>` - where the eye icon in a control's Related Queries table sends you,
+    and the route the 2026-12-09 link fix opened - left it unset, so the save form opened with
+    its dropdown blank on a page that knew the answer, and an operator had to find the control
+    among 218.
+    """
+
+    def setUp(self):
+        self.station = ManagementStation.objects.create(
+            station_type=ManagementStation.StationType.PAN_PANORAMA, hostname="pano.land")
+        self.group = ApplianceGroup.objects.create(
+            management_station=self.station, name="g-land",
+            group_type=ApplianceGroup.TYPE_STANDALONE)
+        make_profile(self.station, self.group, "fw-l", "orphan", 0)
+        self.url = reverse("assessment_configuration_object", args=["network", "interface-mgmt"])
+        self.control = Control.objects.create(
+            control_id="PAN-TEST-011", name="Profiles should be bound",
+            control_type=Control.ControlType.INTERFACE_MANAGEMENT_PROFILE,
+            description="Prototype.", default_severity=Control.Severity.MEDIUM,
+            target_model=MODEL)
+        self.baseline = ControlQuery.objects.create(
+            control=self.control, name="Baseline", is_baseline=True, is_active=True,
+            canonical_query={"model": MODEL, "operator": "and", "clauses": [
+                {"field": "binding_count", "op": "eq", "value": 0}]})
+
+    def test_arriving_by_a_saved_query_knows_its_control(self):
+        response = self.client.get(
+            f"{self.url}?control_query={self.baseline.pk}&edit_search=1")
+
+        self.assertEqual(response.context["save_control_pk"], self.control.pk)
+        self.assertIn(f'name="control" value="{self.control.pk}"',
+                      response.content.decode())
+
+    def test_previewing_a_control_still_knows_it(self):
+        response = self.client.get(f"{self.url}?control={self.control.pk}&edit_search=1")
+
+        self.assertEqual(response.context["save_control_pk"], self.control.pk)
+
+    def test_a_page_standing_on_neither_offers_no_control(self):
+        """A query written from scratch on a bare page has no control to land on, and guessing
+        one would attach it to something nobody chose."""
+        response = self.client.get(f"{self.url}?edit_search=1")
+
+        self.assertIsNone(response.context["save_control_pk"])
+        self.assertNotIn('name="control" value=', response.content.decode())
+
+    def test_the_create_form_opens_with_that_control_selected(self):
+        """End to end: the hidden field is only worth emitting if the form reads it."""
+        response = self.client.post(reverse("assessment_control_query_create"), {
+            "load_from_search": "1",
+            "control": self.control.pk,
+            "search": json.dumps(self.baseline.canonical_query),
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["form"].initial["control"], self.control.pk)

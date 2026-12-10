@@ -246,19 +246,44 @@ person who has learned one should not have to learn this one.
                         </div>
                     </div>
                     <textarea id="query-json" name="search" rows="1" class="hidden">{{ search_payload }}</textarea>
-                    {% if control_preview.pk %}
-                    <input type="hidden" name="control" value="{{ control_preview.pk }}">
+                    {% comment %}
+                    `save_control_pk`, not `control_preview.pk`. The hidden field is what makes
+                    "Save Query" land on the right control, and it used to be emitted only when
+                    a control was being PREVIEWED - so arriving by `?control_query=<pk>`, which
+                    is how the eye icon in a control's Related Queries table sends you, left the
+                    control dropdown unselected and an operator hunting for it among 218. The
+                    view now supplies the previewed control OR the control that owns the loaded
+                    query, which is the same answer in both halves of the calibration path.
+                    {% endcomment %}
+                    {% if save_control_pk %}
+                    <input type="hidden" name="control" value="{{ save_control_pk }}">
                     {% endif %}
-                    <div id="query-builder-json-preview" class="hidden border border-slate-200 bg-slate-50">
-                        <div class="border-b border-slate-200 px-3 py-2 text-[10px] font-medium uppercase tracking-wide text-slate-500">
-                            Canonical Query JSON
+                    {% comment %}
+                    EDITABLE, not a window. It was `readonly`, so the JSON could be copied OUT
+                    and never pasted IN - and pasting in is the point: a complex query written in
+                    a chat session has to reach the editor somehow (Jason, 2026-12-07). Edits
+                    here parse on every keystroke and rebuild the visual builder above, so the
+                    two views cannot drift apart; a parse error stops at the message below and
+                    leaves the last good query in place.
+                    {% endcomment %}
+                    <div id="query-builder-json-preview" class="hidden border border-slate-200 bg-white">
+                        <div class="flex items-baseline justify-between gap-3 border-b border-slate-200 bg-slate-50 px-3 py-2">
+                            <span class="text-[10px] font-medium uppercase tracking-wide text-slate-500">
+                                Canonical Query JSON
+                            </span>
+                            <span class="text-[10px] text-slate-500">
+                                Edit or paste - the builder above follows
+                            </span>
                         </div>
                         <textarea
                             id="query-json-preview"
                             rows="12"
-                            readonly
-                            class="min-h-56 w-full resize-y border-0 bg-slate-50 px-3 py-3 font-mono text-[12px] text-slate-800 focus:outline-none"
+                            spellcheck="false"
+                            aria-describedby="query-json-preview-error"
+                            class="min-h-56 w-full resize-y border-0 bg-white px-3 py-3 font-mono text-[12px] text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/20"
                         ></textarea>
+                        <p id="query-json-preview-error" role="status" aria-live="polite"
+                           class="hidden border-t border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"></p>
                     </div>
                     <span id="query-builder-error" class="text-xs text-red-700">{{ search_error }}</span>
                 </div>
@@ -383,13 +408,25 @@ person who has learned one should not have to learn this one.
         // Carried through even for a field that ignores it: dropping it here silently undid
         // the flag on any loaded query the moment it was re-applied.
         if (node.include_any) { clause.include_any = true; }
+        // SAME REASON, found 2026-12-10 while making this panel editable. `case_sensitive` is
+        // one of the three optional clause keys the validator accepts and the ONLY one the
+        // builder has no control for, so it was dropped on every round trip. Nothing in the
+        // shipped catalogue uses it yet - so this was latent, not live - but a pasted query
+        // that sets it would have lost it between the paste and the save, which is exactly the
+        // fidelity the paste path exists to provide.
+        if (node.case_sensitive) { clause.case_sensitive = true; }
         return clause;
     }
 
-    function sync() {
+    // `keepPreviewText` is set when the change CAME FROM the JSON panel. Rewriting the
+    // textarea under a typist moves the caret to the end on every keystroke, which makes the
+    // panel unusable for editing - so the panel owns its own text while it is the one driving.
+    function sync(keepPreviewText) {
         const payload = serialise(tree, true);
         jsonField.value = JSON.stringify(payload);
-        if (preview) { preview.value = JSON.stringify(payload, null, 2); }
+        if (preview && !keepPreviewText) {
+            preview.value = JSON.stringify(payload, null, 2);
+        }
     }
 
     function el(tag, className) {
@@ -595,10 +632,10 @@ person who has learned one should not have to learn this one.
         return group;
     }
 
-    function render() {
+    function render(keepPreviewText) {
         root.innerHTML = "";
         root.appendChild(groupBox(tree, null, 0, 0, "0"));
-        sync();
+        sync(keepPreviewText);
     }
 
     if (addGroupButton) {
@@ -615,6 +652,76 @@ person who has learned one should not have to learn this one.
             jsonToggle.textContent = open ? "Hide JSON" : "Show JSON";
         });
     }
+
+    // ---------------------------------------------------------------- JSON in, as well as out
+    //
+    // THE ONE RULE: the visual builder and this textarea must never claim different things.
+    // Every edit here is parsed immediately; a parse that succeeds becomes the tree and the
+    // builder is redrawn from it, so what you see above is what will be posted. A parse that
+    // fails changes NOTHING - the message appears, the last good query stays in `jsonField`,
+    // and Apply and Save keep working on it rather than on half-typed text.
+    const previewError = document.getElementById("query-json-preview-error");
+    function showJsonError(message) {
+        if (!previewError) { return; }
+        previewError.textContent = message;
+        previewError.classList.remove("hidden");
+    }
+    function clearJsonError() {
+        if (!previewError) { return; }
+        previewError.textContent = "";
+        previewError.classList.add("hidden");
+    }
+
+    if (preview) {
+        preview.addEventListener("input", function () {
+            const text = preview.value.trim();
+            if (!text) {
+                showJsonError("Nothing to read. The last applied query is still in place.");
+                return;
+            }
+            let parsed;
+            try {
+                parsed = JSON.parse(text);
+            } catch (e) {
+                showJsonError("Not valid JSON: " + e.message);
+                return;
+            }
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                showJsonError("The query must be a JSON object.");
+                return;
+            }
+            if (!parsed.operator) {
+                showJsonError('The root must be a group - an object with "operator" and "clauses".');
+                return;
+            }
+            // A QUERY FOR ANOTHER MODEL CANNOT BE EDITED HERE, and saying so is the whole
+            // point. `serialise` stamps this page's model onto the root, so accepting a
+            // foreign one would silently rewrite `model` and leave every clause naming fields
+            // this model does not have - a query that looks saved and matches nothing.
+            if (parsed.model && parsed.model !== MODEL) {
+                showJsonError("This query targets " + parsed.model + ", and this page edits "
+                              + MODEL + " queries. Open the page for " + parsed.model
+                              + " to edit it there.");
+                return;
+            }
+            if (!Array.isArray(parsed.clauses) || !parsed.clauses.length) {
+                showJsonError('The root group needs a non-empty "clauses" list.');
+                return;
+            }
+            clearJsonError();
+            tree = parsed;
+            // Redrawn from the pasted query, with this textarea left exactly as typed.
+            render(true);
+        });
+        // Leaving the panel reformats what was accepted, so indentation and key order come back
+        // canonical rather than however it was pasted. Only when it parses - reformatting
+        // something broken would destroy the text somebody is still fixing.
+        preview.addEventListener("blur", function () {
+            if (previewError && !previewError.classList.contains("hidden")) { return; }
+            sync();
+        });
+    }
+
     render();
 })();
 </script>

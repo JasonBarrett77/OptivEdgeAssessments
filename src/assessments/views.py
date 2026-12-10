@@ -1681,6 +1681,12 @@ class ConfigurationObjectView(TemplateView):
                     prompt_text = state.query_text
 
         control_query_id = self.request.GET.get("control_query")
+        # WHICH CONTROL "SAVE QUERY" SHOULD LAND ON. Held apart from `control_preview`, which
+        # means something else entirely - previewing a control evaluates ALL its queries and
+        # scopes the rows. Arriving by `?control_query=<pk>` is not that; it is one query
+        # applied to the page. But the control is known either way, and leaving it unknown made
+        # the save form open with its dropdown unselected on a page that knew the answer.
+        saved_query_control_pk = None
         if control_query_id and not error:
             try:
                 saved = ControlQuery.objects.select_related("control").get(pk=int(control_query_id))
@@ -1693,6 +1699,7 @@ class ConfigurationObjectView(TemplateView):
                              f"applied to {obj.label}.")
                 else:
                     node = saved.canonical_query
+                    saved_query_control_pk = saved.control_id
 
         if node is not None and not error:
             try:
@@ -1782,6 +1789,11 @@ class ConfigurationObjectView(TemplateView):
             # `build_query_string_with`. `test_edit_search_can_preload_saved_control_query`
             # has always proved `?control_query=<pk>&edit_search=1` loads the builder; what
             # was missing was a link that goes there.
+            # Either half of the calibration path answers this: the control being previewed,
+            # or the control that owns the query the page is standing on. `control_preview` wins
+            # where both are set, because that is the narrower statement of intent.
+            "save_control_pk": (control_preview.get("control_preview") or {}).get("pk")
+                               or saved_query_control_pk,
             "edit_search_url": build_query_string_with(self.request, edit_search="1"),
             "edit_search_close_url": build_query_string_without(self.request, "edit_search"),
             "clear_search_url": build_query_string_without(
