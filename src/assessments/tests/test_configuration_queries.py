@@ -17,6 +17,7 @@ from django.utils import timezone
 from assessments import configuration_navigation as config_nav
 from assessments import configuration_results as config_results
 from assessments.models import ConfigurationSearchState, Control, ControlQuery
+from assessments.search.compiler import compile_predicate
 from assessments.search.exceptions import SearchSyntaxError
 from assessments.search.registry import MODEL_REGISTRY
 from optivedge_integrations.integrations.models import (
@@ -1348,30 +1349,103 @@ class PastedQueryJsonTests(TestCase):
 
         self.assertEqual(ControlQuery.objects.get(name="Pasted").canonical_query, given)
 
-    def test_an_unwritten_draft_can_still_be_saved(self):
-        """`views._default_query_for_control` opens the create form on a root group with NO
-        clauses, so every from-scratch query passes through that state. Refusing it would mean
-        a new query could not be saved before its first clause existed. Such a query does match
-        every row, which is worth refusing somewhere - that is a separate decision and is on
-        the board."""
+    def test_a_clause_less_query_is_refused(self):
+        """P646a, Jason 2026-12-10. The compiler reads an empty `and` group as NO CONSTRAINT, so
+        this query matches every object of its model and makes each one a finding at the
+        control's severity - the cheapest route to a page of false findings, which `rules.md`
+        ranks as the worst outcome here. It was allowed for one release only because the create
+        form opened on exactly this state; the default now carries a starter clause instead."""
         response = self._post({"model": MODEL, "operator": "and", "clauses": []})
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(ControlQuery.objects.get(name="Pasted").canonical_query["clauses"], [])
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(ControlQuery.objects.filter(name="Pasted").exists())
 
-    def test_a_nested_empty_group_is_still_refused(self):
-        """The draft allowance is about emptiness AT THE ROOT. Nothing produces a nested empty
-        group by opening a form, so it is a mistake rather than a starting point."""
+    def test_the_create_forms_own_default_can_be_saved(self):
+        """THE REASON THE RULE ABOVE COULD NOT BE TURNED ON BEFORE. Refusing a clause-less query
+        is only safe if what the form OPENS with is not one - otherwise a new query cannot be
+        saved before its first clause exists. Asserted against the real producer rather than a
+        copy of its output, so the two cannot drift apart."""
+        from assessments.views import _default_query_for_control
+
+        response = self._post(_default_query_for_control(self.control))
+
+        self.assertEqual(response.status_code, 302)
+        clauses = ControlQuery.objects.get(name="Pasted").canonical_query["clauses"]
+        self.assertEqual(len(clauses), 1)
+        self.assertEqual(clauses[0]["value"], "")
+
+    def test_the_starter_clause_is_the_same_one_the_visual_builder_makes(self):
+        """Both surfaces must agree, or the Python default would be refused by the JS builder
+        or vice versa. The builder's `newClause()` takes the model's FIRST declared field and
+        that field's first operator with an empty value; this is that, with `sorted` standing
+        in for the JSON array order the browser is handed."""
+        from assessments.control_queries import starter_clause
+        from assessments.search.registry import get_model_entry
+
+        field_operators = get_model_entry(MODEL)["field_operators"]
+        expected_field = next(iter(field_operators))
+
+        clause = starter_clause(MODEL)
+
+        self.assertEqual(clause["field"], expected_field)
+        self.assertEqual(clause["op"], sorted(field_operators[expected_field])[0])
+        self.assertEqual(clause["value"], "")
+        self.assertIs(clause["negated"], False)
+
+    def test_the_starter_operator_does_not_move_between_processes(self):
+        """`field_operators` maps a field to a SET, and set iteration order over strings varies
+        per process under hash randomization - measured 2026-12-10, three runs of the same
+        expression gave `startswith`, `startswith`, `gt`. Picked by iteration order, the default
+        query for a new control would differ by server process."""
+        from assessments.control_queries import starter_clause
+
+        self.assertEqual(starter_clause(MODEL), starter_clause(MODEL))
+        self.assertEqual(
+            [starter_clause(m)["op"] for m in (MODEL, MODEL, MODEL)],
+            [starter_clause(MODEL)["op"]] * 3)
+
+    def test_no_models_default_can_quietly_match_anything(self):
+        """WHAT MAKES A STARTER CLAUSE SAFER AND NOT MERELY DIFFERENT, across all 75 models.
+
+        The empty value is refused by the compiler - "value must not be empty" for a text
+        field, "must be an integer" for a numeric one - so a default query that reaches a run
+        contributes NOTHING and is counted in that run's failed-to-compile tally, rather than
+        matching every row in silence the way the clause-less version did.
+
+        Walked over the whole registry rather than one model, because the starter operator is
+        the field's lowest-sorted one and a field whose operators begin with something that
+        ACCEPTS an empty value would compile and then silently filter. `is_empty` is exactly
+        such an operator and six shipped queries use it legitimately; none is a model's first
+        field's first operator today, and this test is what notices if that changes.
+        """
+        from assessments.control_queries import default_search_query_for_model
+        from assessments.search.registry import MODEL_REGISTRY
+
+        compiling = []
+        for model_name, entry in MODEL_REGISTRY.items():
+            query = default_search_query_for_model(model_name)
+            try:
+                compile_predicate(entry["model_class"], query)
+            except SearchSyntaxError:
+                continue
+            compiling.append((model_name, query["clauses"][0]))
+
+        self.assertEqual(
+            compiling, [],
+            "a model's opening query compiles, so pressing Save on an untouched new query "
+            "would store something that silently filters rows nobody asked about")
+
+    def test_a_nested_empty_group_is_refused(self):
+        """The same reason as the root case, one level down: a group constraining nothing."""
         response = self._post({"model": MODEL, "operator": "and", "clauses": [
             {"operator": "or", "clauses": []}]})
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(ControlQuery.objects.filter(name="Pasted").exists())
 
-    def test_a_draft_naming_a_model_nobody_has_heard_of_is_refused(self):
-        """The draft path skips clause validation, not model validation."""
-        response = self._post({"model": "integrations.NotAThing",
-                               "operator": "and", "clauses": []})
+    def test_a_query_naming_a_model_nobody_has_heard_of_is_refused(self):
+        response = self._post({"model": "integrations.NotAThing", "operator": "and", "clauses": [
+            {"field": "binding_count", "op": "eq", "value": 0}]})
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(ControlQuery.objects.filter(name="Pasted").exists())

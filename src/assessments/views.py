@@ -24,6 +24,7 @@ from assessments.environment import get_application_environment
 from assessments.forms import ControlForm, ControlQueryForm
 from assessments.control_queries import (
     SECURITY_RULE_QUERY_MODEL,
+    default_search_query_for_model,
     default_security_rule_search_query,
     evaluate_control_queries,
     evaluate_queryset_control_queries,
@@ -214,8 +215,11 @@ def build_profile_rows(profiles, severity_by_profile_id=None):
 
 
 def _default_query_for_control(control):
+    """What the create form opens on. ONE starter clause, not none - see
+    `control_queries.starter_clause` for why an empty root group had to stop being the default
+    (P646a, 2026-12-10)."""
     if control and control.target_model:
-        return {"model": control.target_model, "operator": "and", "clauses": []}
+        return default_search_query_for_model(control.target_model)
     return default_security_rule_search_query()
 
 

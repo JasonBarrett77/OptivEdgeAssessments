@@ -101,8 +101,46 @@ SEVERITY_RANK = {
 }
 
 
+def starter_clause(model_name):
+    """The one clause a brand-new query opens with, for any model.
+
+    WHY A NEW QUERY IS NOT EMPTY ANY MORE (P646a, Jason 2026-12-10). A root group with no
+    clauses is read by the compiler as NO CONSTRAINT, so the query matches every object of its
+    model and every one of them becomes a finding at the control's severity - and `rules.md`
+    ranks a false finding as the worst outcome this pipeline can produce. It was reachable by
+    pressing Save on a query nobody had written yet.
+
+    THE SAME CLAUSE THE VISUAL BUILDER MAKES, so the two surfaces agree: the model's first
+    declared field, that field's lowest-sorted operator, and an empty value for the operator to
+    fill in. The builder's `newClause()` has always done this - it refuses to hold an empty tree
+    - so this is the Python side catching up rather than a new idea.
+
+    SORTED, NOT ITERATED. `field_operators` maps each field to a SET of operators, and set
+    iteration order over strings varies between processes under hash randomization - measured
+    2026-12-10, three runs of the same expression gave `startswith`, `startswith`, `gt`. Picking
+    by iteration order would mean the default query for a new control differed by server
+    process, which is the kind of difference nobody would think to look for.
+
+    AN EMPTY VALUE CANNOT MATCH EVERYTHING, which is what makes this safer rather than merely
+    different: the compiler refuses it outright - "action search value must not be empty", and
+    an integer field refuses it as non-numeric - so a default query that reaches a run FAILS TO
+    COMPILE and is counted in the run's failed-to-compile tally. Contributing nothing and saying
+    so is strictly better than matching every row silently.
+    """
+    from assessments.search.registry import get_model_entry
+    field_operators = get_model_entry(model_name)["field_operators"]
+    field = next(iter(field_operators))
+    return {"field": field, "op": sorted(field_operators[field])[0],
+            "value": "", "negated": False}
+
+
+def default_search_query_for_model(model_name):
+    """An opening query for `model_name` - a root group holding exactly one starter clause."""
+    return {"model": model_name, "operator": "and", "clauses": [starter_clause(model_name)]}
+
+
 def default_security_rule_search_query():
-    return {"model": SECURITY_RULE_QUERY_MODEL, "operator": "and", "clauses": []}
+    return default_search_query_for_model(SECURITY_RULE_QUERY_MODEL)
 
 
 def severity_label(severity_value: str) -> str:

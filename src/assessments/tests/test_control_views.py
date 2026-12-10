@@ -618,10 +618,14 @@ class ControlQueryFormModelValidationTests(TestCase):
             "is_baseline": "on",
             "adjusted_severity": "",
             "is_active": "on",
+            # ONE CLAUSE, not none. A clause-less root group is refused since P646a
+            # (2026-12-10) - it matches every object of its model - and these tests are about
+            # the MODEL check, so the clause only has to be well formed, not meaningful.
             "canonical_query": __import__("json").dumps({
                 "model": model_label,
                 "operator": "and",
-                "clauses": [],
+                "clauses": [__import__("assessments.control_queries", fromlist=["x"])
+                            .starter_clause(model_label)],
             }),
         })
         return form

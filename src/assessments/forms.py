@@ -5,26 +5,7 @@ from django import forms
 from assessments.models import Control, ControlQuery
 from assessments.search.compiler import parse_search_payload
 from assessments.search.exceptions import SearchSyntaxError
-from assessments.search.registry import get_model_entry
 from assessments.search.syntax import validate_search_payload
-
-
-#: A query the create form has opened and nobody has written a clause into yet.
-#: `views._default_query_for_control` produces exactly this, so it is the state EVERY
-#: from-scratch query passes through, and refusing it would break creating one at all.
-_DRAFT_ROOT_KEYS = {"model", "operator", "clauses"}
-
-
-def _is_unwritten_draft(payload):
-    """Whether this is the create form's opening state rather than a finished query.
-
-    Told apart by its EMPTINESS AT THE ROOT and nothing else - a nested empty group is still
-    refused, because nothing produces one by opening a form.
-    """
-    return (isinstance(payload, dict)
-            and set(payload.keys()) == _DRAFT_ROOT_KEYS
-            and payload.get("clauses") == []
-            and payload.get("operator") in {"and", "or"})
 
 
 FORM_CONTROL_CLASS = (
@@ -179,23 +160,20 @@ class ControlQueryForm(forms.ModelForm):
         differently from the identical query in `seed.json` and report drift that does not
         exist. So the payload goes to the row exactly as it arrived.
 
-        ONE THING IS DELIBERATELY NOT REFUSED: a root group with no clauses. That is what the
-        create form OPENS with - see `views._default_query_for_control` - so every query written
-        from scratch passes through it, and rejecting it would mean a new query could not be
-        saved before its first clause existed. Such a query does match every row, which is worth
-        refusing somewhere, but it was savable long before this validation existed and changing
-        it alters the drafting flow and seven test fixtures; that is a decision of Jason's and is
-        on the board, not something to slip into a paste feature. A NESTED empty group is still
-        refused, because nothing produces one by opening a form.
+        A CLAUSE-LESS ROOT GROUP IS REFUSED TOO, which it was not when this validation first
+        landed. The compiler reads an empty `and` group as NO CONSTRAINT, so such a query
+        matches every object of its model and turns each one into a finding at the control's
+        severity - the cheapest route to a page of false findings, and `rules.md` ranks a false
+        finding as the worst outcome here. It was allowed for one release because
+        `views._default_query_for_control` OPENED the create form on exactly that state, so
+        refusing it broke creating a query at all. Jason settled it 2026-12-10 (P646a): the
+        default now carries one starter clause, the same one the visual builder makes, so both
+        surfaces refuse a query that constrains nothing and creating one still works.
         """
         value = self.cleaned_data["canonical_query"]
         try:
             if isinstance(value, dict):
-                if _is_unwritten_draft(value):
-                    # Still checked: a model nobody has heard of is wrong even in a draft.
-                    get_model_entry(value["model"])
-                else:
-                    validate_search_payload(value)
+                validate_search_payload(value)
                 payload = value
             else:
                 payload = parse_search_payload(value)
