@@ -45,7 +45,8 @@ from assessments.artifacts.sheets.findings import (
 from assessments.finding_run import regenerate_findings
 from assessments.tests._seed import seed_controls
 from optivedge_integrations.integrations.models import (
-    Appliance, ApplianceGroup, DnsSettings, ManagementStation, NtpSettings, ServiceRoute,
+    Appliance, ApplianceGroup, DnsProxyObject, DnsSettings, ManagementStation, NtpSettings,
+    ServiceRoute,
     Snapshot, SnmpSettings, SystemIdentity)
 from optivedge_integrations.integrations.models.device_services import (
     AddressingModePosture, DefaultCommunityExposure, HostnamePosture,
@@ -672,7 +673,11 @@ class DeviceServicesPresentationTests(TestCase):
         self.assertEqual(len(row), len(dns_spec.columns))
         self.assertEqual(row[1], "Nothing")
         self.assertEqual(row[2], "no resolver chosen")
-        self.assertEqual(row[3], "No resolver chosen, on a leased management address")
+        # EMPTY, NOT ABSENT: the Suffix overrides column was added 2026-12-10 for Jason's ruling
+        # that a proxy object's per-suffix servers are shown and never counted. An appliance with
+        # no proxy object has nothing to show there, which is why the posture moved to row[4].
+        self.assertEqual(row[3], "")
+        self.assertEqual(row[4], "No resolver chosen, on a leased management address")
 
         route_spec = cr.RESULTS["service-routes"]
         rows = [route_spec.row(r) for r in route_spec.base_queryset()]
@@ -684,6 +689,44 @@ class DeviceServicesPresentationTests(TestCase):
         vsys = next(r for r in rows if r[1] == "One virtual system's own set")
         self.assertEqual(vsys[2], "vsys1")
         self.assertEqual(vsys[4], "Neither inheritance nor a customized path recorded")
+
+    def test_a_proxy_resolved_row_shows_the_objects_servers_and_its_overrides_apart(self):
+        """P631's two repairs as a reader sees them. The Addresses cell named the OBJECT and not
+        its servers - the one column whose job is to say which addresses are in force - and the
+        per-suffix servers had nowhere to appear at all. Jason's ruling, 2026-12-10: the
+        overrides get their own column so an assessor can see they exist without moving the
+        grade, so `Resolvers chosen` reads 2 here and not 3."""
+        common = self._common("pan-fw-201")
+        proxy = DnsProxyObject.objects.create(
+            name="oep-svc3-dnsproxy",
+            default_primary_address="168.63.129.16", default_secondary_address="1.1.1.1",
+            default_resolver_count=2, suffix_override_count=1,
+            suffix_overrides=[{"name": "oep-svc3-suffix", "domains": ["oep.corp.local"],
+                               "primary": "10.66.3.53", "secondary": "10.66.3.54"}],
+            **common)
+        DnsSettings.objects.create(
+            primary_resolver_address="", secondary_resolver_address="",
+            dns_proxy_object_name="oep-svc3-dnsproxy", dns_proxy_object=proxy,
+            encrypted_dns_connection_type="",
+            resolver_mechanism=ResolverMechanism.DNS_PROXY_OBJECT,
+            chosen_resolver_count=2, resolution_follows_the_management_lease=False,
+            management_resolvers_in_force=["168.63.129.16", "1.1.1.1"],
+            management_resolver_posture=ManagementResolverPosture.TWO_OR_MORE,
+            **common)
+
+        spec = cr.RESULTS["dns-settings"]
+        row = spec.row(spec.base_queryset().get())
+        self.assertEqual(len(row), len(spec.columns))
+        self.assertEqual(row[1], "2 chosen")
+        self.assertIn("168.63.129.16", row[2])
+        self.assertIn("1.1.1.1", row[2])
+        self.assertIn("DNS proxy: oep-svc3-dnsproxy", row[2])
+        # ONE VALUE PER LINE, which `MultiValueCellTests` is the general rule for.
+        self.assertEqual(
+            row[3], "oep.corp.local -> 10.66.3.53\noep.corp.local -> 10.66.3.54")
+        # AND THE OVERRIDE'S SERVERS ARE NOT IN THE ADDRESSES CELL, which is the ruling.
+        self.assertNotIn("10.66.3.53", row[2])
+        self.assertEqual(row[4], "Two or more resolvers in force")
 
     # ------------------------------------------------------------------ the description
 

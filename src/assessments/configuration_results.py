@@ -629,6 +629,62 @@ def _is_referenced(obj) -> bool:
             or obj.securityruledestinationaddressref_set.exists())
 
 
+def _dns_addresses(row) -> str:
+    """The addresses in force for one appliance's management plane, however they got there.
+
+    A PROXY-RESOLVED APPLIANCE SHOWED ONLY THE OBJECT'S NAME HERE until 2026-12-10, in the one
+    column whose job is to say which addresses are in force - P631. The object's own two resolvers
+    are on the row now, so they are what this prints, with the object named beside them so a
+    reader knows where they came from.
+    """
+    direct = [a for a in (row.primary_resolver_address, row.secondary_resolver_address) if a]
+    if direct:
+        return "\n".join(direct)
+    if not row.dns_proxy_object_name:
+        return "no resolver chosen"
+    bound = row.dns_proxy_object
+    if bound is None:
+        # NAMED AND NOT HELD. Saying so beats printing the name as though it had been read.
+        return f"DNS proxy: {row.dns_proxy_object_name}\n(object not collected)"
+    if bound.default_servers_are_inherited:
+        source = bound.default_inheritance_source
+        return (f"DNS proxy: {bound.name}\ninherited"
+                + (f" from {source}" if source else ""))
+    named = [a for a in (bound.default_primary_address, bound.default_secondary_address) if a]
+    if not named:
+        return f"DNS proxy: {bound.name}\n(names no resolver)"
+    return f"DNS proxy: {bound.name}\n" + "\n".join(named)
+
+
+def _dns_suffix_overrides(row) -> str:
+    """The proxy object's per-suffix server lists: shown, and never counted.
+
+    Jason's ruling, 2026-12-10, on whether `domain-servers` entries count toward the management
+    plane's resolver total: they do not. PAN-SVC-003 asks how many resolvers can answer an
+    ARBITRARY name, and a server bound to one suffix cannot answer one outside it - ten overrides
+    each naming one internal server would otherwise read as ten-fold redundancy. This column is
+    how an assessor sees they exist at all.
+    """
+    bound = row.dns_proxy_object
+    if bound is None or not bound.suffix_override_count:
+        return ""
+    # ONE SUFFIX-AND-SERVER PAIR PER LINE, each line self-contained. An override can name
+    # several suffixes and two servers, so a cell that comma-joined either would be a
+    # multi-value cell read as a paragraph - which `MultiValueCellTests` refuses and Jason
+    # asked against on 2026-09-27: "In fields where multiple values may exist, the values
+    # should be separated by new lines."
+    lines = []
+    for override in bound.suffix_overrides or []:
+        domains = [d for d in (override.get("domains") or []) if d] or ["(no suffix named)"]
+        servers = [a for a in (override.get("primary"), override.get("secondary")) if a]
+        for domain in domains:
+            if servers:
+                lines.extend(f"{domain} -> {server}" for server in servers)
+            else:
+                lines.append(f"{domain} -> (no server named)")
+    return "\n".join(lines)
+
+
 RESULTS = {
     # --- Policies > Security ---------------------------------------------------------------
     # The same columns and the same values as /assessments/security-rules/, deliberately. Two
@@ -897,8 +953,12 @@ RESULTS = {
     "dns-settings": ResultsSpec(
         query_fields={"Appliance": "hostname", "Resolvers": "chosen_resolver_count",
                       "Posture": "management_resolver_posture"},
-        columns=("Appliance", "Resolvers", "Addresses", "Posture"),
-        base_queryset=_ordered(DnsSettings, "appliance__hostname"),
+        columns=("Appliance", "Resolvers", "Addresses", "Suffix overrides", "Posture"),
+        # `dns_proxy_object` JOINED because two of the five cells read the bound object -
+        # its resolvers and its suffix list - and without it every proxy-resolved row is an
+        # extra query on a page that shows one row per appliance.
+        base_queryset=_ordered(DnsSettings, "appliance__hostname",
+                               related=("appliance", "dns_proxy_object")),
         row=lambda d: (
             str(d.appliance),
             # The COUNT, spelled so that zero says what it means. `_nothing` is the house answer
@@ -909,9 +969,16 @@ RESULTS = {
             # it presents the two address slots at once, and a DNS proxy object instead of either.
             # The vendor's own words for the three, Help 11.2 p.749: "Primary DNS Server",
             # "Secondary DNS Server", "DNS Proxy Object".
-            ("\n".join(a for a in (d.primary_resolver_address, d.secondary_resolver_address) if a)
-             or (f"DNS proxy: {d.dns_proxy_object_name}" if d.dns_proxy_object_name
-                 else "no resolver chosen")),
+            #
+            # THE PROXY BRANCH NAMED THE OBJECT AND NOT ITS SERVERS until 2026-12-10, so the one
+            # column meant to say which ADDRESSES are in force answered with the mechanism - P631.
+            _dns_addresses(d),
+            # ITS OWN COLUMN, PER JASON'S RULING 2026-12-10: *"give the suffix overrides their own
+            # column so an assessor can see they exist without moving the grade."* Unmapped for the
+            # same reason as the cell above - it is read through the bound object and not off a
+            # registered field of this model - so a per-suffix server is VISIBLE here and reaches
+            # no resolver count anywhere.
+            _dns_suffix_overrides(d),
             d.get_management_resolver_posture_display(),
         ),
     ),

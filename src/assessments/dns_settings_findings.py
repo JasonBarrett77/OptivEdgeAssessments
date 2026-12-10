@@ -35,9 +35,38 @@ from optivedge_integrations.integrations.models import DnsSettings
 def _subject(obj) -> str:
     addresses = [a for a in (obj.primary_resolver_address, obj.secondary_resolver_address) if a]
     if obj.resolver_mechanism == ResolverMechanism.DNS_PROXY_OBJECT:
+        # THIS SENTENCE SAID THE OPPOSITE UNTIL 2026-12-10. It read "which this assessment counts
+        # as ONE chosen resolver - the object's own server list is a hop this reads nothing
+        # about", which was true of the code and is no longer: P631's repair follows the hop, so
+        # the object's own resolvers are on the row and the sentence names them.
+        bound = obj.dns_proxy_object
         head = (f"{obj.appliance} resolves management names through the DNS proxy object "
-                f"{obj.dns_proxy_object_name}, which this assessment counts as ONE chosen "
-                f"resolver - the object's own server list is a hop this reads nothing about")
+                f"{obj.dns_proxy_object_name}")
+        if bound is None:
+            head += (", and this assessment holds no object by that name - so how many resolvers "
+                     "are behind it was never established here")
+        elif bound.default_servers_are_inherited:
+            source = bound.default_inheritance_source
+            head += (", whose own servers are inherited"
+                     + (f" from {source}" if source else "")
+                     + " rather than written down, so how many resolvers are behind it is not in "
+                       "the configuration at all")
+        else:
+            named = [a for a in (bound.default_primary_address,
+                                 bound.default_secondary_address) if a]
+            if named:
+                plural = "" if len(named) == 1 else "s"
+                head += (f", which names {len(named)} resolver{plural} "
+                         f"({', '.join(named)})")
+            else:
+                head += ", which names no resolver of its own"
+        # THE RULING, 2026-12-10: the per-suffix overrides are SHOWN and never counted, because a
+        # server scoped to one domain suffix cannot answer a name outside it.
+        if bound is not None and bound.suffix_override_count:
+            count = bound.suffix_override_count
+            head += (f", besides {count} per-suffix override"
+                     f"{'' if count == 1 else 's'} that answer only for the names they cover "
+                     f"and are not counted toward that number")
     elif addresses:
         head = (f"{obj.appliance} names {len(addresses)} management resolver"
                 f"{'' if len(addresses) == 1 else 's'} ({', '.join(addresses)})")
@@ -54,6 +83,13 @@ def _subject(obj) -> str:
     elif obj.management_resolver_posture == ManagementResolverPosture.ONE_RESOLVER_ONLY:
         parts.append("so losing that one resolver leaves the management plane unable to resolve "
                      "a name")
+    elif (obj.management_resolver_posture
+          == ManagementResolverPosture.PROXY_SERVERS_NOT_ESTABLISHED):
+        # NEITHER "nobody chose" NOR A NUMBER. Somebody chose a proxy object; what is missing is
+        # its own server list, so the sentence says that and names no count.
+        parts.append("so a mechanism was chosen and the number of resolvers behind it is not "
+                     "something this assessment established - confirm it on the device before "
+                     "treating the management plane as redundant")
 
     if obj.resolution_follows_the_management_lease:
         parts.append("the lease's own resolver is what the firewall is using")
@@ -71,7 +107,9 @@ SPEC = ObjectFindingSpec(
     link_model=DnsSettingsFindingControlQuery,
     subject_fk="dns_settings",
     link_fk="dns_settings_finding",
-    queryset=lambda: DnsSettings.objects.select_related("appliance"),
+    # `dns_proxy_object` JOINED HERE because the sentence above reads the bound object's own
+    # resolvers and suffix count; without it every proxy-resolved row costs an extra query.
+    queryset=lambda: DnsSettings.objects.select_related("appliance", "dns_proxy_object"),
     evaluate=evaluate_dns_settings_control_queries,
     summary=build_dns_settings_finding_summary,
     # `DnsSettings` HAS NO `name` FIELD and `ObjectFindingSpec.subject_name` defaults to

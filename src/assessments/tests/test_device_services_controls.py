@@ -333,10 +333,14 @@ class MintedDeviceServicesControlTests(TestCase):
         self.run = AssessmentRun.objects.create(
             name="run", status=AssessmentRun.Status.RUNNING, started_at=timezone.now())
 
-    def _rows(self, system, vsys=()):
+    def _rows(self, system, vsys=(), network=None):
         entry = {"@name": "localhost.localdomain", "deviceconfig": {"system": system}}
         if vsys:
             entry["vsys"] = {"entry": list(vsys)}
+        # `network` CARRIES `dns-proxy`, which is a SIBLING of `deviceconfig` and not a child of
+        # it - so PAN-SVC-003's proxy branch cannot be exercised through `system` alone.
+        if network is not None:
+            entry["network"] = network
         Snapshot.objects.create(
             management_station=self.station, appliance=self.appliance,
             source_type="show_merged_config", collected_at=timezone.now(),
@@ -350,9 +354,9 @@ class MintedDeviceServicesControlTests(TestCase):
                 rows.append(finding)
         return rows
 
-    def _by_control(self, system, vsys=()):
+    def _by_control(self, system, vsys=(), network=None):
         out = {}
-        for finding in self._rows(system, vsys=vsys):
+        for finding in self._rows(system, vsys=vsys, network=network):
             out.setdefault(finding.control.control_id, []).append(finding)
         return out
     def test_a_fixed_address_with_no_resolver_fires_003_and_names_the_mechanism(self):
@@ -383,13 +387,68 @@ class MintedDeviceServicesControlTests(TestCase):
         self.assertIn("PAN-SVC-003", found)
         self.assertIn("losing that one resolver", found["PAN-SVC-003"][0].summary)
 
-    def test_a_bound_proxy_object_counts_as_one_resolver_and_says_so(self):
-        """It fires, and the sentence says the count is this assessment's and not the object's:
-        the proxy object's own server list is a hop nothing in the measured estate exercises."""
+    #: The proxy object pan-fw-201 carries, captured 2026-12-10 - a template-pushed object, so
+    #: every leaf and the suffix member arrive decorated. Written here in the same shape the
+    #: device returned rather than as bare strings, because bare strings would pass a reader
+    #: that calls `str()` on a decorated member.
+    _PROXY_WITH_TWO = {"dns-proxy": {"entry": [{
+        "@name": "mgmt-proxy",
+        "@ptpl": "ptpl_pan-fw-201",
+        "default": {
+            "primary": {"@ptpl": "ptpl_pan-fw-201", "#text": "10.0.0.53"},
+            "secondary": {"@ptpl": "ptpl_pan-fw-201", "#text": "10.0.0.54"},
+        },
+        "domain-servers": {"entry": [{
+            "@name": "corp",
+            "domain-name": {"member": [{"@ptpl": "ptpl_pan-fw-201", "#text": "oep.corp.local"}]},
+            "primary": {"@ptpl": "ptpl_pan-fw-201", "#text": "10.66.3.53"},
+        }]},
+    }]}}
+
+    def test_a_bound_proxy_object_contributes_its_own_resolvers_and_does_not_fire(self):
+        """THIS TEST ASSERTED THE DEFECT UNTIL 2026-12-10. It was named
+        `test_a_bound_proxy_object_counts_as_one_resolver_and_says_so` and checked for the words
+        "counts as ONE chosen resolver" - which is what P631 is: a proxy-resolved appliance
+        scored one resolver however many the object named, so PAN-SVC-003 fired
+        `one_resolver_only` at medium on the appliance with the richer DNS setup. The object's
+        two resolvers now reach the count and nothing fires."""
+        found = self._by_control(
+            {"type": {"static": None}, "dns-setting": {"dns-proxy-object": "mgmt-proxy"}},
+            network=self._PROXY_WITH_TWO)
+        self.assertNotIn("PAN-SVC-003", found)
+
+    def test_a_per_suffix_server_does_not_make_up_a_missing_resolver(self):
+        """JASON'S RULING, 2026-12-10. The object names ONE default resolver and one per-suffix
+        server; the suffix server answers only for `oep.corp.local`, so the appliance has one
+        resolver for an arbitrary name and PAN-SVC-003 still fires. Counting the override would
+        have cleared it."""
+        one_default = {"dns-proxy": {"entry": [{
+            "@name": "mgmt-proxy",
+            "default": {"primary": {"@ptpl": "t", "#text": "10.0.0.53"}},
+            "domain-servers": {"entry": [{
+                "@name": "corp",
+                "domain-name": {"member": [{"@ptpl": "t", "#text": "oep.corp.local"}]},
+                "primary": {"@ptpl": "t", "#text": "10.66.3.53"},
+            }]},
+        }]}}
+        found = self._by_control(
+            {"type": {"static": None}, "dns-setting": {"dns-proxy-object": "mgmt-proxy"}},
+            network=one_default)
+        self.assertIn("PAN-SVC-003", found)
+        summary = found["PAN-SVC-003"][0].summary
+        self.assertIn("losing that one resolver", summary)
+        self.assertIn("are not counted toward that number", summary)
+
+    def test_a_named_proxy_object_nothing_collected_says_so_instead_of_naming_a_count(self):
+        """The binding with no object behind it. The old sentence would have claimed a count;
+        this one says the number was never established, which is the honest reading and is not
+        the same as nobody having chosen a resolver."""
         found = self._by_control(
             {"type": {"static": None}, "dns-setting": {"dns-proxy-object": "mgmt-proxy"}})
         self.assertIn("PAN-SVC-003", found)
-        self.assertIn("counts as ONE chosen resolver", found["PAN-SVC-003"][0].summary)
+        summary = found["PAN-SVC-003"][0].summary
+        self.assertIn("holds no object by that name", summary)
+        self.assertNotIn("counts as ONE chosen resolver", summary)
 
     def test_the_firewall_wide_half_fires_on_an_undivided_firewall(self):
         """ONE CONTROL, TWO RECORDS, AND THE PARTITION IS `scope`. An appliance naming no vsys
