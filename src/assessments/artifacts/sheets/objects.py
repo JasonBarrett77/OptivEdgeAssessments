@@ -2043,7 +2043,8 @@ SPECS = (
     spec(T.COVERAGE,
          "What this assessment could not establish, and why. These are gaps in the measurement "
          "rather than faults on the device: an external dynamic list whose content was never "
-         "collected, or one collected only in part. A rule referencing an object of unknown "
+         "collected or was collected only in part, or a name-based object whose resolved "
+         "addresses were never read. A rule referencing an object of unknown "
          "size cannot be scored for breadth, and an unscored rule must not read as a narrow "
          "one - which is what these exist to prevent.",
          title="Coverage", subject=COVERAGE_SUBJECT,
