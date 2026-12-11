@@ -338,10 +338,14 @@ class CertificateDomainControlTests(TestCase):
         self.assertEqual(set(findings), {"rsa-512", "rsa-1024"})
         self.assertEqual(findings["rsa-512"].severity, Control.Severity.CRITICAL)
         self.assertEqual(findings["rsa-1024"].severity, Control.Severity.HIGH)
+        # CALIBRATION FIRST, BASIS LAST, from 2026-12-11: `matched_query_names` reads in the
+        # order the control was checked in, so its first entry is the query that set Critical.
+        # It was basis-first then alphabetical, which led with the basis - the one line in the
+        # list that never decides a severity.
         self.assertEqual(
             findings["rsa-512"].matched_query_names,
-            ["The key is below the strength floor carried for its own algorithm",
-             "The key is far below the floor for its algorithm"])
+            ["The key is far below the floor for its algorithm",
+             "The key is below the strength floor carried for its own algorithm"])
         self.assertEqual(
             findings["rsa-1024"].matched_query_names,
             ["The key is below the strength floor carried for its own algorithm"])
@@ -395,10 +399,11 @@ class CertificateDomainControlTests(TestCase):
         findings = self._findings("PAN-CRT-003")
         self.assertEqual(set(findings), {"signed-sha1"})
         self.assertEqual(findings["signed-sha1"].severity, Control.Severity.MEDIUM)
+        # Calibration first, basis last - see the note on PAN-CRT-002 above.
         self.assertEqual(
             findings["signed-sha1"].matched_query_names,
-            ["The signing hash has a practical collision attack, or could not be resolved",
-             "The signing hash is SHA-1"])
+            ["The signing hash is SHA-1",
+             "The signing hash has a practical collision attack, or could not be resolved"])
 
     def test_md5_reports_at_the_controls_own_tier_and_not_at_sha1s(self):
         """The two weak hashes are graded apart, and MD5 keeps the baseline tier.

@@ -789,9 +789,11 @@ class Control(models.Model):
     what_to_change = models.TextField(blank=True)
     #: The severity a finding reports when only the baseline query matched - the baseline-tier
     #: severity, stored here rather than on the query because a control has exactly one baseline.
-    #: A non-baseline query carrying `adjusted_severity` overrides it, and the WORST such match
-    #: wins; see `control_queries.derive_control_query_severity_value`. That is the ONLY severity
-    #: mechanism. A second one - declarative bands on the control - existed until 2026-09-09 and
+    #: A non-baseline query carrying `adjusted_severity` overrides it, and the FIRST such match
+    #: in the control's order wins - `precedence` below, and
+    #: `control_queries.derive_control_query_severity_value`. It was the WORST match until
+    #: 2026-12-11; first-match replaced it so that a calibration can relax a row and not only
+    #: escalate one. That is the ONLY severity mechanism. A second one - declarative bands on the control - existed until 2026-09-09 and
     #: was removed: it was seed-only, reachable from no form, and produced every severity defect
     #: this project had.
     default_severity = models.CharField(
@@ -1229,11 +1231,61 @@ class ControlQuery(models.Model):
         null=True,
     )
     is_active = models.BooleanField(default=True)
+    #: WHERE THIS QUERY SITS IN THE ORDER ITS CONTROL IS CHECKED IN. Lower is checked first, and
+    #: the FIRST calibration that matches a row sets that row's severity - so this field, and
+    #: nothing else, decides which of several matching calibrations is the one the customer reads.
+    #:
+    #: WHY IT HAD TO BE A NUMBER (Jason 2026-12-11). Until this existed the rule was "the worst
+    #: matched calibration wins", and the evaluation order was `name` - alphabetical. Moving to
+    #: first-match without a precedence column would have made the order of a control's
+    #: calibrations an accident of what they were CALLED: on PAN-POL-002 `"Broader than /11"`
+    #: sorts before `"Broader than /8 on a side, or any"` because `1` < `8` as text, so a rule
+    #: permitting any source address would have been graded high instead of critical - measured,
+    #: 157 rows in the lab. Renaming a query would have silently moved a grade. A number the
+    #: author sets cannot be moved by a rename.
+    #:
+    #: SEEDED SO THAT NOTHING MOVED. Migration 0070 numbered every existing calibration by
+    #: DESCENDING severity within its control - critical first, then high, medium, low - because
+    #: first-match over that order reproduces "the worst wins" exactly. Verified against the lab
+    #: before the switch: 4,944 findings were graded by a calibration and all 4,944 kept the
+    #: severity they already had. The catalogue was authored against worst-wins, so the move had
+    #: to be free, not merely defensible.
+    #:
+    #: SPACED BY TEN so a query can be inserted between two others without renumbering the rest.
+    #:
+    #: THE BASIS QUERY IS LAST WHATEVER THIS SAYS. Evaluation orders by `is_baseline` first
+    #: (False before True), so a baseline is always the final thing considered and its precedence
+    #: is inert - see `control_queries.evaluation_order_key`. A baseline cannot carry an
+    #: `adjusted_severity` at all (`clean`, below), so reaching it means the control's
+    #: `default_severity` applies - which is exactly what "checked last" has to mean.
+    #: NULL MEANS "NOT PLACED YET", and `save` then puts the query at the END of its control's
+    #: order. A `default=0` was tried first and is worse: every row created outside the query
+    #: form - the catalogue importer, a test, a pipeline write - would hold the same 0, the
+    #: ordering would tie, and the tie-break is `name`. That is the alphabetical precedence this
+    #: field exists to abolish, reappearing wherever a row was not made through the form. With
+    #: NULL it cannot: an unplaced calibration is given a number the moment it is saved, so
+    #: insertion order - which an author controls - becomes the order, and 0 stays available as
+    #: a number somebody actually chose.
+    precedence = models.IntegerField(
+        null=True,
+        blank=True,
+        help_text=(
+            "Order this query is checked in, lowest first. The first matching calibration "
+            "sets the severity. Leave blank to put it last. The basis query is always "
+            "checked last."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["control__control_id", "-is_baseline", "name", "id"]
+        # EVALUATION ORDER IS THE DEFAULT ORDER, so every list of a control's queries - the
+        # control page, the catalogue export, a `.queries.all()` anywhere - reads in the order
+        # the queries are actually checked in. `is_baseline` ASCENDING puts the calibrations
+        # first and the basis last, which is the opposite of the `-is_baseline` this replaced:
+        # under first-match the basis is the fallback at the bottom of the list, the way the
+        # implicit rule at the end of a rulebase is.
+        ordering = ["control__control_id", "is_baseline", "precedence", "name", "id"]
 
     def __str__(self) -> str:
         return f"{self.control.control_id} / {self.name}"
@@ -1263,7 +1315,36 @@ class ControlQuery(models.Model):
                 }
             )
 
+    #: Where an unplaced calibration lands relative to the one before it. Ten, so a query can be
+    #: inserted between two others without renumbering - the same spacing migration 0070 seeded.
+    PRECEDENCE_STEP = 10
+
+    def next_precedence(self):
+        """The number an unplaced calibration on this control gets: ten past the last one.
+
+        EXCLUDES THIS ROW, so re-saving a query that already has a number never moves it, and
+        excludes baselines, whose precedence is NULL and inert.
+        """
+        siblings = ControlQuery.objects.filter(
+            control_id=self.control_id, is_baseline=False)
+        if self.pk:
+            siblings = siblings.exclude(pk=self.pk)
+        highest = siblings.aggregate(models.Max("precedence"))["precedence__max"]
+        return (highest or 0) + self.PRECEDENCE_STEP
+
     def save(self, *args, **kwargs):
+        # PLACED HERE RATHER THAN IN THE FORM, because the form is not the only way a query is
+        # made: the catalogue importer creates every query on a fresh install, and tests and
+        # pipeline writes create them too. Placing it in one of those and not the others is how
+        # the ordering would have gone back to being alphabetical on exactly the installs nobody
+        # was watching.
+        if self.is_baseline:
+            # Inert - evaluation orders by `is_baseline` before `precedence`, so the basis is
+            # last whatever it holds. Stored as NULL so the control page can say "last" rather
+            # than print a number that means nothing.
+            self.precedence = None
+        elif self.precedence is None and self.control_id:
+            self.precedence = self.next_precedence()
         self.full_clean()
         return super().save(*args, **kwargs)
 
@@ -2471,8 +2552,11 @@ class PanoramaRegistrationFinding(ObjectFindingBase):
     redundancy at medium and the channel's certificate hardening at low - so a row can fire for
     either or both and there is only ever one finding. The queries are written so the two cannot
     both match: the hardening query excludes the redundancy query's population, because
-    `derive_control_query_severity_value` takes the WORST matched calibration and a row failing
-    both would otherwise be reported at the gentler tier.
+    `derive_control_query_severity_value` takes the FIRST matched calibration in the control's
+    order, so a row failing both would be reported at whichever of the two happens to sit
+    earlier - a grade decided by position rather than by the pair being told apart. (The same
+    exclusion was needed under the worst-matched rule this replaced on 2026-12-11, for the
+    mirror-image reason.)
 
     WHAT NO ROW OF THIS MODEL CAN SAY, and no firewall can. The management appliance's own half of
     the handshake - whether it accepts only customer-issued certificates, and whether it checks

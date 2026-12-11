@@ -1039,3 +1039,133 @@ class BackgroundFindingsRunTests(TestCase):
         self.assertContains(response, "data-findings-run-outcome")
         self.assertContains(response, "Skipped queries: 0.")
         self.assertNotContains(response, "data-findings-run-in-progress")
+
+
+class ReorderingAControlsQueriesTests(TestCase):
+    """The arrows on the control page, which are how an author changes what grades a row.
+
+    One click has to mean one move and nothing else. `precedence` is in the catalogue drift
+    fingerprint, so a reorder that renumbered the whole control would report the control as
+    having drifted wholesale and bury the change that was actually made.
+    """
+
+    def setUp(self):
+        self.control = Control.objects.create(
+            control_id="PAN-TEST-ORDER",
+            name="Ordering",
+            control_type=Control.ControlType.SECURITY_RULE,
+            description="d",
+            default_severity=Control.Severity.MEDIUM,
+            target_model="integrations.SecurityRule",
+        )
+        self.basis = self._query("Baseline", None, baseline=True)
+        self.first = self._query("Critical band", Control.Severity.CRITICAL)
+        self.second = self._query("High band", Control.Severity.HIGH)
+        self.third = self._query("Low band", Control.Severity.LOW)
+
+    def _query(self, name, severity, baseline=False):
+        return ControlQuery.objects.create(
+            control=self.control, name=name, is_baseline=baseline,
+            adjusted_severity=severity, is_active=True,
+            canonical_query={
+                "model": "integrations.SecurityRule", "operator": "and",
+                "clauses": [{"field": "name", "op": "contains", "value": name[:3]}]})
+
+    def _order(self):
+        return [q.name for q in sorted(
+            self.control.queries.all(),
+            key=lambda q: (bool(q.is_baseline), q.precedence or 0, q.name, q.pk))]
+
+    def _move(self, query, direction):
+        return self.client.post(reverse(
+            "assessment_control_query_move",
+            kwargs={"pk": self.control.pk, "query_pk": query.pk, "direction": direction}))
+
+    def test_a_query_created_without_a_number_lands_at_the_end(self):
+        """Creation order becomes the order, which is what keeps it out of the hands of `name`."""
+        self.assertEqual(self._order(),
+                         ["Critical band", "High band", "Low band", "Baseline"])
+        self.assertEqual(
+            [self.first.precedence, self.second.precedence, self.third.precedence],
+            [10, 20, 30])
+        self.assertIsNone(self.basis.precedence)
+
+    def test_moving_one_up_swaps_it_with_its_neighbour(self):
+        self._move(self.third, "up")
+        self.assertEqual(self._order(),
+                         ["Critical band", "Low band", "High band", "Baseline"])
+
+    def test_moving_one_down_swaps_it_with_its_neighbour(self):
+        self._move(self.first, "down")
+        self.assertEqual(self._order(),
+                         ["High band", "Critical band", "Low band", "Baseline"])
+
+    def test_a_move_changes_two_numbers_and_no_others(self):
+        """Not a renumber. See the class docstring: `precedence` is in the drift fingerprint."""
+        before = {q.pk: q.precedence for q in self.control.queries.all()}
+        self._move(self.third, "up")
+        after = {q.pk: q.precedence for q in self.control.queries.all()}
+        changed = {pk for pk in before if before[pk] != after[pk]}
+        self.assertEqual(changed, {self.second.pk, self.third.pk})
+
+    def test_moving_the_top_one_up_does_nothing(self):
+        self._move(self.first, "up")
+        self.assertEqual(self._order(),
+                         ["Critical band", "High band", "Low band", "Baseline"])
+
+    def test_moving_the_bottom_one_down_does_nothing(self):
+        """The bottom is the last CALIBRATION. The basis is below it and is not a place a
+        calibration can be moved past."""
+        self._move(self.third, "down")
+        self.assertEqual(self._order(),
+                         ["Critical band", "High band", "Low band", "Baseline"])
+
+    def test_the_basis_cannot_be_moved(self):
+        """Its place is structural, not a number - so a URL asking for it is refused rather
+        than silently doing something that looks like a move."""
+        self._move(self.basis, "up")
+        self.basis.refresh_from_db()
+        self.assertIsNone(self.basis.precedence)
+        self.assertEqual(self._order()[-1], "Baseline")
+
+    def test_a_tie_is_broken_rather_than_swapped(self):
+        """Two queries sharing a number are ordered by `name`, and swapping equal numbers would
+        change nothing - so the clicked query is given a number on the right side instead. A tie
+        is reachable: the Order field on the query form takes any integer."""
+        self.control.queries.filter(pk=self.third.pk).update(precedence=20)
+        self.assertEqual(self._order(),
+                         ["Critical band", "High band", "Low band", "Baseline"])
+        self._move(self.third, "up")
+        self.assertEqual(self._order(),
+                         ["Critical band", "Low band", "High band", "Baseline"])
+
+    def test_a_get_does_not_move_anything(self):
+        """It mutates, so it is POST only - a link that reordered a control on being followed
+        would be reordered by anything that prefetches links."""
+        url = reverse("assessment_control_query_move",
+                      kwargs={"pk": self.control.pk, "query_pk": self.third.pk,
+                              "direction": "up"})
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 405)
+        self.assertEqual(self._order(),
+                         ["Critical band", "High band", "Low band", "Baseline"])
+
+    def test_a_query_on_another_control_is_a_404(self):
+        other = Control.objects.create(
+            control_id="PAN-TEST-OTHER", name="Other",
+            control_type=Control.ControlType.SECURITY_RULE, description="d",
+            default_severity=Control.Severity.MEDIUM,
+            target_model="integrations.SecurityRule")
+        response = self.client.post(reverse(
+            "assessment_control_query_move",
+            kwargs={"pk": other.pk, "query_pk": self.third.pk, "direction": "up"}))
+        self.assertEqual(response.status_code, 404)
+
+    def test_the_page_offers_the_arrows_on_a_calibration_and_not_on_the_basis(self):
+        response = self.client.get(
+            reverse("assessment_control_detail", kwargs={"pk": self.control.pk}))
+        html = response.content.decode()
+        for query in (self.first, self.second, self.third):
+            self.assertIn(f"/queries/{query.pk}/move/up/", html)
+            self.assertIn(f"/queries/{query.pk}/move/down/", html)
+        self.assertNotIn(f"/queries/{self.basis.pk}/move/", html)

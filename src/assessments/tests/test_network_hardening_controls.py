@@ -26,10 +26,12 @@ it instead of measuring it.
    that query, and this test is what stops it being added back.
 4. `test_an_unauthenticated_bgp_peer_with_no_ceiling_reports_high`.
    `derive_control_query_severity_value` DISCARDS the baseline tier the moment any non-baseline
-   query with an adjusted severity matches, and takes the worst of those. PAN-NET-007 asserts
-   two things at two severities over one model, so without an explicit high-tier calibration
-   query a peer that is BOTH unauthenticated and unbounded would report at the prefix query's
-   medium - below the severity its own authentication grading gives it.
+   query with an adjusted severity matches, and takes the FIRST of those in the control's
+   order. PAN-NET-007 asserts two things at two severities over one model, so without an
+   explicit high-tier calibration query a peer that is BOTH unauthenticated and unbounded would
+   report at the prefix query's medium - below the severity its own authentication grading gives
+   it. What keeps it high is that the high-tier query is PLACED BEFORE the medium one, which is
+   how migration 0070 numbered every calibration that already existed.
 """
 
 from __future__ import annotations
@@ -507,10 +509,14 @@ class RoutingAdjacencyControlTests(NetworkHardeningBase):
         """THE MOST CONSEQUENTIAL TEST IN THIS MODULE. One control asserts two things at two
         severities over one model. `derive_control_query_severity_value` discards the baseline
         tier the moment ANY non-baseline query with an adjusted severity matches and takes the
-        WORST of those - so a peer matching both the high-tier authentication group and the
-        medium prefix query must come out high, and would come out medium if the high-tier
-        group had been left to the baseline on the grounds that its severity equals the
-        control's default.
+        FIRST of those in the control's order - so a peer matching both the high-tier
+        authentication group and the medium prefix query comes out high because the high-tier
+        group is PLACED FIRST, and would come out medium if the high-tier group had been left to
+        the baseline on the grounds that its severity equals the control's default.
+
+        THE SECOND READING THIS TEST NOW CARRIES, from 2026-12-11: it also pins the ORDER of
+        PAN-NET-007's two calibrations. Reversed, this peer would be graded medium. That is the
+        whole of the new mechanism in one assertion.
         """
         seed_controls(["PAN-NET-007"])
         R = PanOsRoutingAdjacency

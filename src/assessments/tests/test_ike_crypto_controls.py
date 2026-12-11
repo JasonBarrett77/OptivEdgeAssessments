@@ -438,8 +438,9 @@ class IkeCryptoProfileLifetimeTests(IkeControlTestCase):
         self.assertEqual(self.verdicts("PAN-IKE-005"), {
             # 336 hours. Past the 168-hour band, so no calibration matches and the baseline
             # tier stands - which is what the BOUNDED middle band exists to protect: written as
-            # a bare `greater than 24`, the `low` query would have matched this row too and the
-            # worst matched calibration would have reported two weeks on one key BELOW 48 hours.
+            # a bare `greater than 24`, the `low` query would have matched this row too - the
+            # only calibration matching it, so whichever rule resolves them - and would have
+            # reported two weeks on one key BELOW 48 hours.
             "oep-ike6-p01": ("medium", ["Baseline"]),
             "oep-ike6-p02": ("low", ["Baseline", "Key lifetime between one day and one week"]),
             # NO LIFETIME READ. This row is here because of the second query and not the

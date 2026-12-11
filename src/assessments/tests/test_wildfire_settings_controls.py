@@ -277,7 +277,8 @@ class WildfireSettingsControlTests(TestCase):
 
         `derive_control_query_severity_value` returns the control's default only while NO
         non-baseline query with an `adjusted_severity` has matched; the moment one does, the
-        worst matched calibration wins and the baseline tier is DISCARDED. This appliance
+        first matched calibration in the control's order wins and the baseline tier is
+        DISCARDED. Only one calibration matches this appliance, so the two rules agree here. This appliance
         fails both halves - it withholds session context, which the baseline reports at the
         control's own `low`, and it is missing only harmless-file reporting, which calibrates
         to `informational` - so the finding comes out BELOW the tier the session half alone

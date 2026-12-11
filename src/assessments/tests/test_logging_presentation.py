@@ -496,13 +496,17 @@ class LoggingPresentationTests(TestCase):
             "Missing off-box log type: threat",
             "Missing off-box log type: traffic",
         ])
+        # IN EVALUATION ORDER FROM 2026-12-11 - the two high-tier types first, because that is
+        # the order PAN-LOG-005 is checked in and the first of them is what graded this row, and
+        # the basis last. It was basis-first then alphabetical, which put `data` (medium) above
+        # `threat` (high) and so led the cell with a type that decided nothing.
         self.assertEqual(cells["Matched queries"].splitlines(), [
-            "Baseline",
-            "Missing off-box log type: data",
             "Missing off-box log type: threat",
             "Missing off-box log type: traffic",
+            "Missing off-box log type: data",
             "Missing off-box log type: url",
             "Missing off-box log type: wildfire",
+            "Baseline",
         ])
 
     def test_the_row_states_the_condition_it_met_rather_than_its_controls_baseline(self):

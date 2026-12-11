@@ -493,7 +493,8 @@ class GatewaySeverityBandTests(TestCase):
         PAN-GPG-007's two companions clause on DIFFERENT fields - `login_lifetime_known` at medium
         and `inactivity_logout_known` at low - nothing makes them exclusive, and stage 8's census
         says the expected finding on this estate is "nothing is bounded". So both fire on one row,
-        `derive_control_query_severity_value` returns the worst, and the basis cell lists the LOW
+        `derive_control_query_severity_value` returns the first in the control's order - the
+        medium one, which 0070 placed ahead of the low one - and the basis cell lists the LOW
         query as a reason for a MEDIUM grade. Recorded in the stage 9 artifact; not fixable from a
         sheet, because `severity_basis` is shared machinery."""
         control = self._queries("PAN-GPG-007")

@@ -255,15 +255,40 @@ device and stated here so it is a known assumption rather than an accident.
 **One mechanism: queries.** A control has exactly one baseline query saying what fires, and
 `Control.default_severity` is the severity a finding reports when only that matched. A
 non-baseline query carrying `adjusted_severity` states a severity for a specific condition;
-where several match, the worst wins — `control_queries.derive_control_query_severity_value` —
-and it overrides the baseline tier in either direction. Downward is the important one: it is how
-an assessor relaxes a finding in the field.
+where several match, **the first one in the control's order wins** —
+`control_queries.derive_control_query_severity_value` — and it overrides the baseline tier in
+either direction. Downward is the important one: it is how an assessor relaxes a finding in the
+field.
 
-**The most severe matching adjustment wins, deliberately — even over one written to relax.** An
-operator who writes a query for critical assets and later a broader one for normal assets that
-overlaps it gets the critical severity on the overlap, whichever was written first. Relaxing a
-finding therefore works only where no more severe adjustment also matches. Jason, 2026-09-11:
-"Yes that was intentional."
+**The order is `ControlQuery.precedence`, a number the author sets, lowest checked first.** The
+basis query is always checked last, structurally: evaluation sorts on `is_baseline` before
+`precedence`, so reaching the basis is what "no calibration matched" means and the control's
+`default_severity` applies. A calibration saved without a number is placed at the END of its
+control's order by `ControlQuery.save`, so adding a query can never take a row away from one
+already placed. It is the shape of a rulebase: ordered rules, implicit default at the bottom.
+
+**This reversed an earlier decision of Jason's, and the reversal is the point.** Until
+2026-12-11 the rule was "the worst matching adjustment wins, even over one written to relax" —
+Jason, 2026-09-11: *"Yes that was intentional."* He changed it on 2026-12-11 on new grounds, not
+by overlooking the old ones: *"I have a lot more queries for security rules that I need to
+write."* Worst-wins can only ever raise a grade, so a relaxation had no effect on any row a
+harsher calibration also matched — which is most of the rows worth excepting — and at three or
+four times the current calibration count that becomes the normal case rather than a corner.
+
+**The switch moved no grade, which is why it could be applied to a shipped catalogue.** Migration
+0070 numbered every existing calibration worst-first, and first-match over that order picks the
+same query the `max` did, ties included. Measured against the lab before the switch: of 17,598
+findings, 4,944 were graded by a calibration, 416 matched two or more graded calibrations and 305
+of those disagreed about severity — and all 4,944 kept the severity they already had.
+
+**A number, not a name.** Evaluation order was `name` — alphabetical — so moving to first-match
+without a precedence column would have made precedence an accident of what a query was called.
+Measured on the lab: 266 findings across 13 controls would have been graded gentler, every one of
+them downward. On PAN-POL-002 `"Broader than /11 on a side"` sorts before `"Broader than /8 on a
+side, or any"` because `1` < `8` as text, so a rule permitting any source address would have been
+graded high instead of critical, 157 times. `precedence` is carried through the catalogue payload
+and included in the drift fingerprint for the same reason: it decides a customer's severity as
+directly as `adjusted_severity` does.
 
 One finding per (assessment run, control, object), guaranteed by a unique constraint, however
 many queries match. `matched_query_names` on the finding records which ones did.

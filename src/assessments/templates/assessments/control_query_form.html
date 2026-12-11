@@ -83,6 +83,7 @@
         function syncBaselineSeverityState() {
             const baselineInput = document.getElementById("id_is_baseline");
             const severityInput = document.getElementById("id_adjusted_severity");
+            const precedenceInput = document.getElementById("id_precedence");
             if (!baselineInput || !severityInput) {
                 return;
             }
@@ -96,6 +97,17 @@
                 } else {
                     severityInput.disabled = false;
                     severityInput.classList.remove("bg-slate-100", "text-slate-400", "cursor-not-allowed");
+                }
+                if (precedenceInput) {
+                    // READONLY, NOT DISABLED. A basis query's precedence is inert - evaluation
+                    // puts the basis last whatever number it holds - so the field is greyed to
+                    // say so. Disabling it would submit nothing, and `precedence` is a required
+                    // integer, so the form would come back with an error on a field the author
+                    // was just told not to touch.
+                    precedenceInput.readOnly = isBaseline;
+                    precedenceInput.classList.toggle("bg-slate-100", isBaseline);
+                    precedenceInput.classList.toggle("text-slate-400", isBaseline);
+                    precedenceInput.classList.toggle("cursor-not-allowed", isBaseline);
                 }
             }
 

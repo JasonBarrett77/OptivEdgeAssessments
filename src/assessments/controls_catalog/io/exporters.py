@@ -11,6 +11,8 @@ from assessments.controls_catalog.schemas import (
 )
 from assessments.models import Catalog, Control
 
+from assessments.control_queries import evaluation_order_key
+
 
 def export_control_catalog(*, key: str, label: str, version: str, description: str) -> dict:
     controls = (
@@ -49,7 +51,13 @@ def export_control_catalog(*, key: str, label: str, version: str, description: s
             "is_active": control.is_active,
             "queries": [],
         }
-        for query in control.queries.order_by("-is_baseline", "name", "pk"):
+        # IN EVALUATION ORDER, basis last, and CARRYING `precedence`. Both halves matter. The
+        # order a control's calibrations are checked in decides which of several matching ones
+        # grades a row, so a catalogue that did not carry it would re-create every query
+        # unplaced on the next apply - and an unplaced set ties, which falls back to `name`.
+        # That is the alphabetical precedence the field exists to abolish, returning through the
+        # one path nobody watches: a fresh install.
+        for query in sorted(control.queries.all(), key=evaluation_order_key):
             control_payload["queries"].append(
                 {
                     "name": query.name,
@@ -57,6 +65,7 @@ def export_control_catalog(*, key: str, label: str, version: str, description: s
                     "canonical_query": query.canonical_query,
                     "is_baseline": query.is_baseline,
                     "adjusted_severity": query.adjusted_severity,
+                    "precedence": query.precedence,
                     "is_active": query.is_active,
                 }
             )

@@ -358,7 +358,9 @@ class ControlPreviewTests(TestCase):
     apply a whole control was the security rules one.
 
     Evaluated through `evaluate_queryset_control_queries`, the same function finding generation
-    uses. A second implementation of worst-wins here would be a second thing to be wrong.
+    uses. A second implementation of the resolution rule here would be a second thing to be
+    wrong - more so from 2026-12-11, when it became first-match and so began to depend on the
+    ORDER of a control's queries.
     """
 
     def setUp(self):

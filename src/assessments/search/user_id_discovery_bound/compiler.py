@@ -30,8 +30,8 @@ value that is not the passing one.
 
 THE FOUR VALUES ARE MUTUALLY EXCLUSIVE BY CONSTRUCTION, which is what licenses this control's
 calibration queries to be equalities on a single-valued column. No row matches two of them, so
-the worst matched calibration is the only matched calibration - the condition
-`derive_control_query_severity_value` makes load-bearing.
+the first matched calibration is the only matched calibration and their order cannot decide
+anything - the condition `derive_control_query_severity_value` makes load-bearing.
 
 `exclude_entry_count` AND `include_entry_count` ARE REGISTERED AND NO SHIPPED CLAUSE RESTS ON
 THEM. They are what tells a reader "the list has entries and none of them is an include" from

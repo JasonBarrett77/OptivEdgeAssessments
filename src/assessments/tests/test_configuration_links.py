@@ -208,7 +208,8 @@ class ControlDetailLinkTests(TestCase):
         self.assertIn(f'href="{expected}?control_query={query.pk}"', html)
 
     def test_the_control_level_button_goes_to_the_controls_own_object(self):
-        """It applies the WHOLE control - the union of its queries at worst-wins severity - which
+        """It applies the WHOLE control - the union of its queries, each row graded by the first
+        of them that matches it - which
         every object page can now do, not the rules page alone."""
         rule_control = self._control("PAN-POL-004")
         html = self.client.get(f"/assessments/controls/{rule_control.pk}/").content.decode()

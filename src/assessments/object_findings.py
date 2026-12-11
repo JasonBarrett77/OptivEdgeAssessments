@@ -25,6 +25,7 @@ from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from assessments.control_queries import evaluation_order_key
 from assessments.models import AssessmentRun, Control
 
 
@@ -113,7 +114,15 @@ def generate_object_findings(spec: ObjectFindingSpec, assessment_run) -> tuple[i
 
             pending = []
             for object_id in sorted(matched_by_object, key=by_subject):
-                matched_queries = matched_by_object[object_id]
+                # IN EVALUATION ORDER, so `matched_query_names` below reads in the order the
+                # queries were checked in and its FIRST entry is the query that set this
+                # finding's severity. That is how a finding says which of several matching
+                # calibrations graded it without a column of its own - the order carries it.
+                # `evaluate_queryset_control_queries` already hands them over this way; sorted
+                # again here because under first-match the order is the mechanism, and a
+                # caller's order is not something this should depend on.
+                matched_queries = sorted(
+                    matched_by_object[object_id], key=evaluation_order_key)
                 obj = objects[object_id]
                 fields = {
                     # Allocated here because `bulk_create` skips `FindingBase.save`, which is

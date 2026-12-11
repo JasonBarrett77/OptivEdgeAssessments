@@ -32,6 +32,7 @@ from assessments.views import (
     ControlQueryCreateView,
     ControlQueryDeleteView,
     ControlQueryUpdateView,
+    control_query_move,
     ControlRunFindingsView,
     ControlRunFindingsStatusView,
     ControlUpdateView,
@@ -214,6 +215,14 @@ urlpatterns = [
         "controls/<int:pk>/queries/<int:query_pk>/delete/",
         ControlQueryDeleteView.as_view(),
         name="assessment_control_query_delete",
+    ),
+    path(
+        # POST only. Swaps this calibration's `precedence` with its neighbour's, then redirects
+        # to the control page - which shows the order, so the result is visible where the
+        # button was.
+        "controls/<int:pk>/queries/<int:query_pk>/move/<str:direction>/",
+        control_query_move,
+        name="assessment_control_query_move",
     ),
     path(
         "controls/<int:pk>/delete/",

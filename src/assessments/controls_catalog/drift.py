@@ -7,7 +7,7 @@ state is identical to the catalog payload for assessment purposes.
 Control fields included: control_id, control_type, default_severity, is_active,
 implementation_version, target_model.
 
-Query fields included: name, canonical_query, is_baseline, adjusted_severity,
+Query fields included: name, canonical_query, is_baseline, adjusted_severity, precedence,
 is_active.
 
 Fields excluded: pk, created_at, updated_at, name (control), description,
@@ -46,11 +46,18 @@ def _control_fingerprint(
 
 
 def _query_fingerprint(query: dict) -> dict:
+    # `precedence` IS ASSESSMENT-RELEVANT, added 2026-12-11 with the move to first-match. The
+    # FIRST matching calibration grades a row, so this number decides which severity a customer
+    # reads just as directly as `adjusted_severity` does - a control reordered in the UI and not
+    # in its catalogue has drifted in the only sense this hash is for. `.get` on the payload
+    # side because a catalogue written before the field existed carries no key, and that absence
+    # has to compare equal to a baseline's NULL rather than raise.
     return {
         "name": query["name"],
         "canonical_query": query["canonical_query"],
         "is_baseline": query["is_baseline"],
         "adjusted_severity": query["adjusted_severity"],
+        "precedence": query.get("precedence"),
         "is_active": query["is_active"],
     }
 
@@ -74,6 +81,7 @@ def hash_live_controls() -> str:
                 "canonical_query": q.canonical_query,
                 "is_baseline": q.is_baseline,
                 "adjusted_severity": q.adjusted_severity,
+                "precedence": q.precedence,
                 "is_active": q.is_active,
             })
             for q in control.queries.order_by("name")

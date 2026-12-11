@@ -24,10 +24,12 @@ from assessments.environment import get_application_environment
 from assessments.forms import ControlForm, ControlQueryForm
 from assessments.control_queries import (
     SECURITY_RULE_QUERY_MODEL,
+    deciding_calibration,
     default_search_query_for_model,
     default_security_rule_search_query,
     evaluate_control_queries,
     evaluate_queryset_control_queries,
+    evaluation_order_key,
     severity_label,
 )
 from assessments.lifecycle import NO_FINDINGS_RUN
@@ -102,7 +104,8 @@ from django.db.models import Count
 from django.http import (
     FileResponse, Http404, HttpResponse, HttpResponseRedirect, JsonResponse)
 from django.core.paginator import Paginator
-from django.shortcuts import get_object_or_404
+from django.shortcuts import get_object_or_404, redirect
+from django.views.decorators.http import require_POST
 from django.urls import reverse, reverse_lazy
 from django.views.generic import DetailView, ListView, TemplateView
 from django.views.generic.edit import CreateView, DeleteView, UpdateView
@@ -411,14 +414,19 @@ def build_control_detail_context(control):
     link being wrong. Annotated onto the instances rather than resolved in the template, because
     the choice needs `scope` (see `configuration_results.object_for_canonical_query`).
     """
-    control_queries = list(control.queries.order_by("-is_baseline", "name", "pk"))
+    # IN THE ORDER THEY ARE CHECKED IN, basis last - `control_queries.evaluation_order_key`,
+    # the same key the evaluator uses. The page has to read in evaluation order now that the
+    # FIRST matching calibration sets the severity: a list sorted any other way would show the
+    # author an order that is not the one deciding their grades.
+    control_queries = sorted(control.queries.all(), key=evaluation_order_key)
     for control_query in control_queries:
         control_query.results_url = config_results.query_results_url(
             control_query.canonical_query, control_query_pk=control_query.pk)
-    #: The control-level button applies the WHOLE control - the union of its active queries at
-    #: worst-wins severity, which is what a finding is and what a single query cannot show. It
-    #: goes to the same place the per-query links do, chosen from the BASELINE query because
-    #: that is the one guaranteed to name the control's own object.
+    #: The control-level button applies the WHOLE control - the union of its active queries,
+    #: each row graded by the first calibration that matches it, which is what a finding is and
+    #: what a single query cannot show. It goes to the same place the per-query links do, chosen
+    #: from the BASELINE query because that is the one guaranteed to name the control's own
+    #: object.
     baseline = next((q for q in control_queries if q.is_baseline), None)
     return {
         "control_queries": control_queries,
@@ -849,6 +857,61 @@ class ControlQueryDeleteView(RightOverlayMixin, ControlDetailBackgroundMixin, De
 
     def get_overlay_close_url(self):
         return reverse("assessment_control_detail", kwargs={"pk": self.object.control.pk})
+
+
+@require_POST
+def control_query_move(request, pk, query_pk, direction):
+    """Move one calibration up or down its control's order, by swapping with its neighbour.
+
+    SWAPS TWO NUMBERS rather than renumbering the control. Renumbering would rewrite every row
+    on every click, and `precedence` is in the drift fingerprint - so a reorder of one query
+    would show up as the whole control having drifted from its catalogue, and the real change
+    would be lost in the noise.
+
+    A SWAP, NOT AN INCREMENT, because the numbers are spaced by ten and an author can also type
+    any value they like into the Order field. Adding or subtracting ten would land on an
+    occupied number, or skip past a query placed between two others, depending on what the
+    author had done by hand. Finding the actual neighbour in evaluation order and trading places
+    with it is correct whatever the numbers are.
+
+    A BASELINE CANNOT MOVE. Its position is structural - evaluation sorts on `is_baseline` before
+    `precedence`, so it is last whatever it holds - and reaching it is what "no calibration
+    matched" means. The buttons are not rendered for it; this refuses it anyway, because a URL
+    is reachable without the button that offers it.
+    """
+    control_query = get_object_or_404(
+        ControlQuery.objects.select_related("control"), pk=query_pk, control_id=pk)
+    detail_url = reverse("assessment_control_detail", kwargs={"pk": pk})
+    if control_query.is_baseline or direction not in ("up", "down"):
+        return redirect(detail_url)
+
+    ordered = sorted(
+        ControlQuery.objects.filter(control_id=pk, is_baseline=False),
+        key=evaluation_order_key)
+    position = next(
+        (index for index, query in enumerate(ordered) if query.pk == control_query.pk), None)
+    if position is None:
+        return redirect(detail_url)
+    neighbour_position = position - 1 if direction == "up" else position + 1
+    if not 0 <= neighbour_position < len(ordered):
+        # Already at the end it was asked to move towards. Nothing to report: the page it lands
+        # on shows the order, so the absence of a change is visible there.
+        return redirect(detail_url)
+
+    neighbour = ordered[neighbour_position]
+    mine, theirs = control_query.precedence, neighbour.precedence
+    if mine == theirs:
+        # Tied, so the tie-break decided their order and swapping equal numbers would change
+        # nothing. Give this one a number that lands it on the right side of its neighbour.
+        mine = theirs - 1 if direction == "up" else theirs + 1
+        ControlQuery.objects.filter(pk=control_query.pk).update(precedence=mine)
+        return redirect(detail_url)
+    # `update` rather than `save`, deliberately: `save` calls `full_clean`, which revalidates
+    # `canonical_query` against a catalogue that may have moved on since the query was written -
+    # so reordering a control could fail on a query nobody was editing.
+    ControlQuery.objects.filter(pk=control_query.pk).update(precedence=theirs)
+    ControlQuery.objects.filter(pk=neighbour.pk).update(precedence=mine)
+    return redirect(detail_url)
 
 
 PASSWORD_COMPLEXITY_CONTROLS = tuple(f"PAN-AUTH-{n:03d}" for n in range(1, 14))
@@ -1718,10 +1781,12 @@ class ConfigurationObjectView(TemplateView):
 
         # A whole CONTROL, which is a different question from a query and the one an assessor
         # actually asks: a finding is the union of a control's active queries, at the severity
-        # the worst matching one sets. Previewing a single query cannot answer it - a control
+        # the FIRST matching one sets. Previewing a single query cannot answer it - a control
         # whose severity comes from a calibration query previews at the wrong severity, or at
         # none - so this path evaluates the control the way finding generation does, through the
-        # same function, rather than reimplementing worst-wins here.
+        # same function, rather than reimplementing the resolution rule here. That mattered more
+        # from 2026-12-11: the rule now depends on the ORDER of a control's queries, which a
+        # reimplementation would have to keep in step.
         control_preview = {}
         extra_cells = None
         control_id = self.request.GET.get("control")
@@ -1872,9 +1937,16 @@ class ConfigurationObjectView(TemplateView):
             evaluate_queryset_control_queries(rows, control, model_name=obj.search_model))
 
         def extra_cells(item):
-            # One query name per line, like every other multi-value cell (Jason, 2026-09-27).
+            # One query name per line, like every other multi-value cell (Jason, 2026-09-27),
+            # IN EVALUATION ORDER AND WITH THE WINNER NAMED. Under first-match the severity comes
+            # from one of these queries and the others are merely also-matched, and nothing on
+            # the page said which - so "why is this rule medium" had no answer you could see.
+            matched = sorted(matched_by_object[item.pk], key=evaluation_order_key)
+            winner = deciding_calibration(matched)
             return (severity_label(severity_by_id[item.pk]),
-                    "\n".join(q.name for q in matched_by_object[item.pk]))
+                    "\n".join(
+                        f"{q.name} - sets the severity" if q is winner else q.name
+                        for q in matched))
 
         note = ""
         if skipped:

@@ -172,6 +172,11 @@ def apply_catalog(*, catalog: Catalog, application_environment) -> CatalogApplyR
                     asserted_fields=query_payload.get("asserted_fields") or [],
                     is_baseline=query_payload["is_baseline"],
                     adjusted_severity=query_payload["adjusted_severity"],
+                    # None means the payload did not place this query, and `ControlQuery.save`
+                    # then puts it at the end of what has been created so far - so a catalogue
+                    # written before `precedence` existed still imports in ITS OWN payload order
+                    # rather than collapsing into one tied value.
+                    precedence=query_payload.get("precedence"),
                     is_active=query_payload["is_active"],
                 )
                 queries_created += 1

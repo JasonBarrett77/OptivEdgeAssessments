@@ -44,6 +44,10 @@ NON_PAGE_URL_NAMES = {
     "assessment_control_query_create",
     "assessment_control_query_update",
     "assessment_control_query_delete",
+    # Swaps one calibration's order with its neighbour's, then redirects to the control page,
+    # which IS covered. Its own URL rather than a form field because reordering is one click on
+    # a row and the Order field edits one query at a time - see `views.control_query_move`.
+    "assessment_control_query_move",
     # Clears the stored Claude API key, then redirects to the settings page, which IS covered.
     # Its own URL rather than a blank field on the settings form, so removing a key is
     # deliberate - see QueryWriterSettingsForm.clean_api_key.

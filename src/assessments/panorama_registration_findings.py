@@ -6,7 +6,7 @@ them uses the customer's own certificate material with peer-name validation (low
 is one row per control. The hardening half is the control's BASELINE TIER and the redundancy half
 is a CALIBRATION above it, so either can match alone and a row failing both is reported at the
 higher tier: `derive_control_query_severity_value` discards the baseline tier the moment a
-calibration matches and takes the worst one. The sentence below describes whichever halves
+calibration matches and takes the first one in the control's order. The sentence below describes whichever halves
 matched, and `matched_query_names` on the row says which.
 
 SO A ROW CAN CARRY BOTH HALVES' PROSE AND ONE SEVERITY. That is the honest shape rather than a

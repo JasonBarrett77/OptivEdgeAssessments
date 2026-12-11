@@ -376,6 +376,24 @@ def _validate_evidence_sentence(sentence: str, *, context: str) -> None:
                 f"firewall and not how this application graded it.")
 
 
+def _validate_precedence(value, *, context: str):
+    """An integer, or None for "not placed yet". Nothing else.
+
+    A STRING THAT LOOKS LIKE A NUMBER IS REFUSED rather than coerced. `precedence` orders the
+    queries that grade a row, and `"20"` sorts against `3` as text, not as a number - so a
+    quietly accepted string would reorder a control's calibrations and change a severity without
+    anything failing. A bool is refused for the same reason: `True` is 1 in Python and would
+    take the first slot in silence.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        _raise_validation_error(
+            f"{context} has a 'precedence' of {value!r}; it must be a whole number or absent."
+        )
+    return value
+
+
 def _validate_query_payload(query_payload: dict, *, control_id: str) -> dict:
     if not isinstance(query_payload, dict):
         _raise_validation_error(f"Control '{control_id}' query must be an object.")
@@ -398,6 +416,16 @@ def _validate_query_payload(query_payload: dict, *, control_id: str) -> dict:
             if str(field).strip()
         ],
         "adjusted_severity": query_payload.get("adjusted_severity"),
+        #: WHERE THIS QUERY SITS IN ITS CONTROL'S ORDER. Optional, and None means "not placed":
+        #: the importer hands None to `ControlQuery.save`, which puts the query at the end of
+        #: what has been created so far, so a catalogue written before this field existed still
+        #: imports in its own payload order. Carried at all because the FIRST matching
+        #: calibration grades a row - a catalogue that dropped the order would re-create a
+        #: control's calibrations tied, and a tie falls back to `name`.
+        "precedence": _validate_precedence(
+            query_payload.get("precedence"),
+            context=f"Control '{control_id}' query '{name}'",
+        ),
         "is_active": _require_bool(
             query_payload,
             "is_active",

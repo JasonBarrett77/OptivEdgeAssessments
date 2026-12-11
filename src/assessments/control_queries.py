@@ -147,18 +147,75 @@ def severity_label(severity_value: str) -> str:
     return SEVERITY_LABELS.get(severity_value, severity_value)
 
 
-def derive_control_query_severity_value(control, matched_queries):
-    calibration_queries = [
-        query
-        for query in matched_queries
-        if not query.is_baseline and query.adjusted_severity
-    ]
-    if not calibration_queries:
-        return control.default_severity
-    winning_query = max(
-        calibration_queries,
-        key=lambda query: SEVERITY_RANK[query.adjusted_severity],
+def evaluation_order_key(control_query):
+    """The order a control's queries are checked in - the one order that decides a severity.
+
+    `is_baseline` FIRST, ASCENDING, so False sorts before True and THE BASIS IS ALWAYS LAST
+    however it is numbered. That is structural rather than a convention a precedence value could
+    break: reaching the basis means no calibration matched, and the control's `default_severity`
+    applies. It is the implicit rule at the end of a rulebase.
+
+    `precedence` next - the author's own number, lowest checked first. `name` and `pk` after it,
+    so two queries sharing a precedence still order the same way in every process. Set
+    iteration and dict order have both bitten this codebase before; an ordering that varied
+    between server processes would change a customer's severity for no visible reason.
+    """
+    # `precedence` IS NULLABLE - NULL means "not placed yet", and `ControlQuery.save` fills it
+    # in, so a stored calibration always has a number. The `or 0` covers the one case that
+    # reaches here without one: an UNSAVED instance, which a test can build. Without it,
+    # comparing None against an int raises rather than ordering.
+    return (
+        bool(control_query.is_baseline),
+        control_query.precedence if control_query.precedence is not None else 0,
+        control_query.name or "",
+        control_query.pk or 0,
     )
+
+
+def deciding_calibration(matched_queries):
+    """The one query out of `matched_queries` that sets the severity, or None.
+
+    FIRST MATCH IN EVALUATION ORDER. A calibration with no `adjusted_severity` is passed over
+    rather than ending the search: it states a condition without grading it, so stopping there
+    would silently drop the row to the control's default - a severity nobody chose. A baseline
+    can never be the answer, because it cannot carry an `adjusted_severity` at all.
+
+    SORTS ITS INPUT rather than trusting the caller's order. `evaluate_queryset_control_queries`
+    does hand them over in evaluation order, but under first-match the order IS the mechanism,
+    and a caller assembling a list by hand - a test, a one-off script, a future presentation -
+    would otherwise get a different severity from the same set of matches. The lists are a
+    handful of items; the sort costs nothing and removes a whole class of bug.
+    """
+    for control_query in sorted(matched_queries, key=evaluation_order_key):
+        if control_query.is_baseline:
+            # Ordered last, so there is nothing after it worth looking at.
+            break
+        if control_query.adjusted_severity:
+            return control_query
+    return None
+
+
+def derive_control_query_severity_value(control, matched_queries):
+    """The severity a row reports: the first matching calibration's, else the control's default.
+
+    THIS REPLACED "THE WORST MATCHED CALIBRATION WINS" on 2026-12-11 (Jason). Worst-wins could
+    only ever raise a grade: a calibration written to say "this case is less bad than it looks"
+    was discarded the moment anything harsher also matched, so an exception could not be
+    expressed at all. With a calibration count about to grow on the security-rule controls, that
+    was the wrong rule to author against.
+
+    IT IS NOT A CHANGE OF GRADE. Migration 0070 numbered the existing calibrations worst-first,
+    and first-match over that order picks the same query the `max` did. Measured against the lab
+    before the switch: of 17,598 findings, 4,944 were graded by a calibration, 416 matched two
+    or more graded calibrations and 305 of those disagreed about severity - and all 4,944 kept
+    the severity they already had.
+
+    `SEVERITY_RANK` IS STILL USED, just not here: the health check orders its blocks worst-first
+    and the findings page badges a row by the worst severity on it. Neither is this decision.
+    """
+    winning_query = deciding_calibration(matched_queries)
+    if winning_query is None:
+        return control.default_severity
     return winning_query.adjusted_severity
 
 
@@ -169,7 +226,11 @@ def evaluate_queryset_control_queries(queryset, control, *, model_name):
     to individual queries (needed for severity ranking) only against that narrowed
     subset - instead of running each active query as its own full-table query.
     """
-    active_queries = list(control.queries.filter(is_active=True).order_by("-is_baseline", "name", "pk"))
+    # EVALUATION ORDER, EXPLICITLY, even though it now matches the model's own `Meta.ordering`:
+    # the first matching calibration sets the severity, so this ordering is the mechanism and
+    # cannot be left to a default somebody could change for a presentation reason.
+    active_queries = sorted(
+        control.queries.filter(is_active=True), key=evaluation_order_key)
     predicates_by_query = []
     combined_predicate = None
     skipped_queries = 0

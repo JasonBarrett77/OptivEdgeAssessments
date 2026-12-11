@@ -68,6 +68,12 @@ def seed_control(spec, *, control_type=None, **overrides):
             asserted_fields=query.get("asserted_fields") or [],
             is_baseline=query["is_baseline"],
             adjusted_severity=query.get("adjusted_severity"),
+            # THE ORDER THE CATALOGUE SHIPS, not the order this loop happens to create them in.
+            # The first matching calibration grades a row, so a seeder that dropped this would
+            # test a different ordering from the one the product ships - and the shipped one is
+            # worst-first, which is what makes the 2026-12-11 switch to first-match a no-op on
+            # existing grades.
+            precedence=query.get("precedence"),
             is_active=query["is_active"],
         )
     return control

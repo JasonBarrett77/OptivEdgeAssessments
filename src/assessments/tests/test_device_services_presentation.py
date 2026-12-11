@@ -536,10 +536,14 @@ class DeviceServicesPresentationTests(TestCase):
         self.assertEqual(row["Severity basis"],
                          "Graded at High by:\n"
                          "The clock is anchored to nothing the configuration names")
+        # IN EVALUATION ORDER FROM 2026-12-11, deciding query first and the basis last - it was
+        # basis-first then alphabetical. The first matching calibration grades the row now, so
+        # the first line of this cell is the query that set the High above it, and a reader
+        # working down the cell is working down the order the control was checked in.
         self.assertEqual(row["Matched queries"],
-                         "Baseline\n"
+                         "The clock is anchored to nothing the configuration names\n"
                          "One configured time source and no second\n"
-                         "The clock is anchored to nothing the configuration names")
+                         "Baseline")
 
     def test_the_two_controls_with_a_spread_on_one_column_cannot_reach_it(self):
         """The other half of the claim above, as a structural check rather than an observation:

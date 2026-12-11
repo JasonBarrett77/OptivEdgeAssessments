@@ -162,7 +162,7 @@ FIELD_COMPILERS = {
     # interfaces. Text rather than boolean because the column is a seven-member enum, and the
     # placements are mutually exclusive equalities on it, which is what makes a calibration
     # query at the baseline's own tier safe to build here: no row can match two of them, so the
-    # worst matched calibration is the only matched one.
+    # first matched calibration is the only matched one and their order cannot decide anything.
     "zone_type": build_text_compiler("zone_type", "zone_type"),
 }
 

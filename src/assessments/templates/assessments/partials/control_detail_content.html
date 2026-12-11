@@ -114,6 +114,7 @@
                     <table class="oea-table min-w-full border-separate border-spacing-0">
                         <thead>
                             <tr>
+                                <th class="sticky top-0 z-10 h-8 border-b border-slate-200 bg-slate-50 px-3 text-left text-[11px] font-medium uppercase tracking-wide text-slate-600" title="Order this query is checked in. The first matching calibration sets the severity.">Order</th>
                                 <th class="sticky top-0 z-10 h-8 border-b border-slate-200 bg-slate-50 px-3 text-left text-[11px] font-medium uppercase tracking-wide text-slate-600">Name</th>
                                 <th class="sticky top-0 z-10 h-8 border-b border-slate-200 bg-slate-50 px-3 text-left text-[11px] font-medium uppercase tracking-wide text-slate-600">Type</th>
                                 <th class="sticky top-0 z-10 h-8 border-b border-slate-200 bg-slate-50 px-3 text-left text-[11px] font-medium uppercase tracking-wide text-slate-600">Severity</th>
@@ -125,6 +126,14 @@
                         <tbody>
                             {% for control_query in control_queries %}
                             <tr>
+                                {# The basis is ordered last whatever number it carries, so the number would mislead. #}
+                                <td class="h-8 border-b border-slate-200 px-3 py-1.5 text-sm tabular-nums text-slate-800">
+                                    {% if control_query.is_baseline %}
+                                        <span class="text-slate-400" title="The basis query is always checked last.">last</span>
+                                    {% else %}
+                                        {{ control_query.precedence }}
+                                    {% endif %}
+                                </td>
                                 <td class="h-8 border-b border-slate-200 px-3 py-1.5 text-sm text-slate-900">{{ control_query.name }}</td>
                                 <td class="h-8 border-b border-slate-200 px-3 py-1.5 text-sm text-slate-800">{% if control_query.is_baseline %}Baseline{% else %}Calibration{% endif %}</td>
                                 <td class="h-8 border-b border-slate-200 px-3 py-1.5 text-sm text-slate-800">
@@ -167,6 +176,38 @@
                                             {% lucide "eye" class="h-3.5 w-3.5" %}
                                         </span>
                                         {% endif %}
+                                        {% if not control_query.is_baseline %}
+                                        {% comment %}
+                                        Reordering, one row at a time. The basis gets no arrows:
+                                        it is checked last whatever number it holds, so arrows
+                                        on it would promise a move that cannot happen. The Order
+                                        field on the query form is the other way to do this, for
+                                        moving a query several places at once.
+                                        {% endcomment %}
+                                        <form method="post" action="/assessments/controls/{{ control.pk }}/queries/{{ control_query.pk }}/move/up/">
+                                            {% csrf_token %}
+                                            <button
+                                                type="submit"
+                                                class="inline-flex h-7 w-7 items-center justify-center border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500/20"
+                                                aria-label="Check this query earlier"
+                                                title="Check this query earlier"
+                                            >
+                                                {# `chevron-right` turned, because the vendored icon set has no up/down chevron and the set lives in the OptivEdge base repo. #}
+                                                {% lucide "chevron-right" class="h-3.5 w-3.5 -rotate-90" %}
+                                            </button>
+                                        </form>
+                                        <form method="post" action="/assessments/controls/{{ control.pk }}/queries/{{ control_query.pk }}/move/down/">
+                                            {% csrf_token %}
+                                            <button
+                                                type="submit"
+                                                class="inline-flex h-7 w-7 items-center justify-center border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500/20"
+                                                aria-label="Check this query later"
+                                                title="Check this query later"
+                                            >
+                                                {% lucide "chevron-right" class="h-3.5 w-3.5 rotate-90" %}
+                                            </button>
+                                        </form>
+                                        {% endif %}
                                         <a
                                             href="/assessments/controls/{{ control.pk }}/queries/{{ control_query.pk }}/edit/"
                                             class="inline-flex h-7 w-7 items-center justify-center border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500/20"
@@ -188,7 +229,7 @@
                             </tr>
                             {% empty %}
                             <tr>
-                                <td colspan="6" class="px-4 py-8 text-center text-sm text-slate-500">
+                                <td colspan="7" class="px-4 py-8 text-center text-sm text-slate-500">
                                     No queries configured for this control.
                                 </td>
                             </tr>

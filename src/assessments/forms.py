@@ -91,6 +91,9 @@ class ControlQueryForm(forms.ModelForm):
             "short_description",
             "is_baseline",
             "adjusted_severity",
+            # AFTER the severity, because that is the order the author thinks in: what grade does
+            # this condition deserve, then where does it sit among the conditions already there.
+            "precedence",
             "is_active",
             "canonical_query",
         ]
@@ -115,6 +118,14 @@ class ControlQueryForm(forms.ModelForm):
                     "class": f"h-8 {FORM_CONTROL_CLASS}",
                 }
             ),
+            "precedence": forms.NumberInput(
+                attrs={
+                    "class": f"h-8 {FORM_CONTROL_CLASS}",
+                    # Ten, matching the spacing migration 0070 seeded, so stepping the control
+                    # lands between existing queries instead of colliding with one.
+                    "step": "10",
+                }
+            ),
             "canonical_query": forms.Textarea(
                 attrs={
                     "class": "min-h-72 w-full border border-slate-300 bg-white px-3 py-2 "
@@ -130,6 +141,16 @@ class ControlQueryForm(forms.ModelForm):
         self.control = control
         self.fields["short_description"].label = "Description"
         self.fields["adjusted_severity"].required = False
+        self.fields["precedence"].label = "Order"
+        # NOT REQUIRED, AND LAST BY DEFAULT. `precedence` is a plain IntegerField on the model, so
+        # leaving it required would have refused every POST that predates it - measured, six
+        # tests and every saved query in any script or automation that posts this form. More
+        # importantly it would make an author choose a position before they know whether the
+        # query overlaps anything. Omitted, `clean` puts the query at the END of its control's
+        # order, which is the safe end: a new calibration cannot take rows away from one that is
+        # already there and cannot quietly lower a grade. It is the same place a new rule goes
+        # when you add it to a rulebase.
+        self.fields["precedence"].required = False
 
     def clean_canonical_query(self):
         """Validate the payload WHATEVER SHAPE IT ARRIVES IN.
@@ -189,6 +210,10 @@ class ControlQueryForm(forms.ModelForm):
         if cleaned_data.get("is_baseline"):
             cleaned_data["adjusted_severity"] = None
 
+        # AN OMITTED ORDER IS LEFT AS None DELIBERATELY. `ControlQuery.save` places an unplaced
+        # calibration at the end of its control's order, and doing it there rather than here is
+        # what makes the catalogue importer, a test and this form behave the same way. Placing
+        # it here as well would mean two rules to keep in step.
         control = cleaned_data.get("control")
         canonical_query = cleaned_data.get("canonical_query")
         if control and isinstance(canonical_query, dict):

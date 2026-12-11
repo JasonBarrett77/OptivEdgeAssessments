@@ -30,8 +30,8 @@ clause below is `eq true/false` rather than a string comparison.
 
 THE TWO GRADED TEXT COLUMNS ARE SINGLE-VALUED AND THEIR PLACEMENTS ARE MUTUALLY EXCLUSIVE
 EQUALITIES, which is what makes PAN-DEC-001's two baseline-tier calibration queries safe to build:
-no row can match two of them, so the worst matched calibration is the only matched calibration and
-its severity equals the baseline tier. The only thing those queries change is that the graded value
+no row can match two of them, so the first matched calibration is the only matched calibration,
+their order cannot decide anything, and its severity equals the baseline tier. The only thing those queries change is that the graded value
 behind a finding is recorded rather than inferred from the absence of a calibration.
 
 `is_empty` IS ADVERTISED ON THE TEXT FIELDS BY `scalar_text` AND IS REACHABLE. Both
