@@ -145,6 +145,28 @@ class ResultsSpec(NamedTuple):
     #: by the search service like any other query, never as a queryset filter here: filtering an
     #: asserted model is the service's job (test_query_service_boundary).
     scope: dict | None = None
+    #: A canonical query that hides the rows this ENGAGEMENT did not assess - the page's default
+    #: population rather than a property of the model. Jason, 2026-12-11, of the Zones page:
+    #: *"Can you add the ability to filter the zone information so only in-scope enforcement
+    #: points are displayed?"*
+    #:
+    #: SEPARATE FROM `scope` BECAUSE THIS ONE IS SWITCHABLE AND THAT ONE IS NOT. `scope` is how
+    #: two pages split one model - anti-spyware and vulnerability profiles are different pages
+    #: and a reader must never be shown the other page's rows. This is a default a reader can
+    #: lift, and the view both reports what it hid and offers a link to show it, for two reasons
+    #: measured when it was built:
+    #:
+    #: AN ESTATE WITH POINTS AND NONE TICKED would otherwise read as empty. `artifacts.scope`
+    #: calls that state an operator who has not chosen scope yet and REFUSES to build rather
+    #: than ship an empty deliverable; a page cannot refuse, and the empty state here says
+    #: "Nothing has been normalized yet", which would be a lie. So the view skips the filter
+    #: when nothing at all is in scope.
+    #:
+    #: AND THIS PAGE IS WHERE CONTROL QUERIES ARE AUTHORED AND PREVIEWED. Finding generation
+    #: does NOT filter by scope - the artifacts drop out-of-scope rows at build time instead -
+    #: so a silently narrowed population would make a preview disagree with the run that
+    #: follows it. Hiding is fine; hiding without saying so is not.
+    assessment_scope: dict | None = None
 
 
 def _nothing(count, unit):
@@ -1289,6 +1311,14 @@ RESULTS = {
                                                "enforcement_point__appliance_group")
                                .order_by("enforcement_point__appliance__hostname",
                                          "enforcement_point__vsys_name", "name")),
+        # IN SCOPE BY DEFAULT. The Appliance and Vsys columns above are read off the enforcement
+        # point, so this page is the one that answers "which zones does each enforcement point
+        # have" - and until now it answered it for every point the INVENTORY holds. Normalizing
+        # `show managed devices` creates a point per vsys Panorama observes with `in_scope`
+        # defaulting False, so a firewall nobody put in the engagement still has rows.
+        assessment_scope={"model": "integrations.Zone", "operator": "and",
+                          "clauses": [{"field": "enforcement_point_in_scope", "op": "eq",
+                                       "value": True, "negated": False}]},
         row=lambda z: (
             # THE PAIR, NOT ONE MEMBER, and `Appliance` IS still queryable here - which departs
             # from `rule-posture`'s ruling above for a measured reason. That entry gives its

@@ -164,6 +164,37 @@ FIELD_COMPILERS = {
     # query at the baseline's own tier safe to build here: no row can match two of them, so the
     # first matched calibration is the only matched one and their order cannot decide anything.
     "zone_type": build_text_compiler("zone_type", "zone_type"),
+    # ------------------------------------------------------ assessment scope, 2026-12-11
+    #
+    # WHETHER THIS ZONE'S ENFORCEMENT POINT IS IN THE ENGAGEMENT, and the only field here that
+    # is not about the zone's own configuration at all. Jason, 2026-12-11: *"Can you add the
+    # ability to filter the zone information so only in-scope enforcement points are
+    # displayed?"* - the Zones page led with Appliance and Vsys off the enforcement point and
+    # showed every zone the inventory holds, in scope or not.
+    #
+    # IT IS A QUERY AND NOT A QUERYSET FILTER BECAUSE `Zone` IS AN ASSERTED MODEL.
+    # `test_query_service_boundary` forbids a field lookup on one outside this package, so the
+    # page cannot narrow its own `base_queryset` - it carries a canonical query instead, which
+    # is the mechanism `ResultsSpec.scope` already documents. Registering the field here is
+    # what makes that query expressible, and it makes scope clausable in the builder for free.
+    #
+    # THE SAME RULE THE ARTIFACTS USE, not a second one: `artifacts.scope`'s
+    # `enforcement_points_in_scope` is literally `filter(in_scope=True)`, so this lookup is that
+    # function's definition rather than a reimplementation of it. That module's docstring is
+    # emphatic that scope is resolved once - "SCOPE IS RESOLVED BY COLLECTION'S OWN RULE, not by
+    # a second one written here" - and a zone is reached through exactly the point that decided
+    # whether the device was collected.
+    #
+    # KNOWN LIMIT, STATED: a SUPERSEDED point is not out of scope. When an HA pair comes up
+    # `retire_superseded_enforcement_points` clears `in_scope` on the standalone rows left
+    # behind and carries scope to the pair's new point, so a zone still hanging off a retired
+    # row reads FALSE here while its vsys is in scope through the replacement -
+    # `artifacts.scope.snapshots_out_of_scope` forgives exactly that case for a snapshot. On the
+    # lab it cannot bite today, measured 2026-12-11: nine retired points and ZERO zones on any
+    # of them. It is a false negative if it ever does, which is why the page reports what it
+    # hid rather than hiding it silently.
+    "enforcement_point_in_scope": build_boolean_compiler(
+        "enforcement_point_in_scope", "enforcement_point__in_scope"),
 }
 
 FIELD_OPERATOR_REGISTRY = {

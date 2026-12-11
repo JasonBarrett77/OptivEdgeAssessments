@@ -1714,6 +1714,48 @@ class ConfigurationObjectView(TemplateView):
             context.update(self.query_context(obj))
         return context
 
+    def apply_assessment_scope(self, spec, rows):
+        """Hide the rows this engagement did not assess, and SAY what was hidden.
+
+        Jason, 2026-12-11: *"Can you add the ability to filter the zone information so only
+        in-scope enforcement points are displayed?"* The filter itself is one canonical query on
+        the spec - see `ResultsSpec.assessment_scope`, which says why it is a query and not a
+        queryset filter. What is here is the two cases where applying it blindly would be worse
+        than not applying it at all.
+
+        NOTHING IN SCOPE MEANS DO NOT FILTER. `artifacts.scope.scope_is_declared` distinguishes
+        three states, and the middle one - points exist, none ticked - is an operator who has
+        not chosen scope yet. The artifacts REFUSE to build there rather than ship an empty
+        deliverable that reads as "we found nothing"; this page cannot refuse, and its empty
+        state says "Nothing has been normalized yet", which would be a lie about a fully
+        normalized estate. So the filter is skipped, and the page says it was skipped.
+
+        AND THE READER CAN LIFT IT, through `?scope=all`. This page is where control queries are
+        authored and previewed, and finding generation does not filter by scope - so an assessor
+        checking why a control fired needs to be able to see the row it fired on even if that
+        row is outside the engagement.
+
+        THE COUNT IS TAKEN BY COMPARING, not by a second filter written here: `Zone` is an
+        asserted model and `test_query_service_boundary` allows it to be narrowed only by the
+        search service, so "how many did that hide" is the difference between two counts of the
+        service's own answers.
+        """
+        if not spec.assessment_scope:
+            return rows, {}
+        # Lazily, the way the management commands import it: `artifacts` is the deliverable
+        # builder and a page is not one of its callers.
+        from assessments.artifacts import scope as assessment_scope_module
+
+        if self.request.GET.get("scope") == "all":
+            return rows, {"scope_filter_lifted": True,
+                          "scope_in_scope_url": build_query_string_without(self.request, "scope")}
+        if not assessment_scope_module.enforcement_points_in_scope().exists():
+            return rows, {"scope_not_declared": True}
+        narrowed = apply_search_node(rows, spec.assessment_scope)
+        hidden = rows.count() - narrowed.count()
+        return narrowed, {"scope_hidden_count": hidden,
+                          "scope_all_url": build_query_string_with(self.request, scope="all")}
+
     def query_context(self, obj):
         spec = config_results.RESULTS[obj.slug]
         rows = spec.base_queryset()
@@ -1721,6 +1763,7 @@ class ConfigurationObjectView(TemplateView):
             # One kind of a shared model: the split is a query the search service applies,
             # not a filter written here. See ResultsSpec.scope.
             rows = apply_search_node(rows, spec.scope)
+        rows, scope_context = self.apply_assessment_scope(spec, rows)
         total = rows.count()
         node = None
         error = ""
@@ -1895,6 +1938,10 @@ class ConfigurationObjectView(TemplateView):
             "clear_search_url": build_query_string_without(
                 self.request, "search_state", "control_query", "control", "edit_search"),
         }
+        # What the engagement's scope did to this page. `clear_search_url` above deliberately
+        # does NOT drop `scope`: clearing a QUERY is not a reason to re-hide rows the reader
+        # asked to see.
+        context.update(scope_context)
         context.update(control_preview)
         if not context["search_payload"] and context.get("preview_baseline_payload"):
             context["search_payload"] = context["preview_baseline_payload"]

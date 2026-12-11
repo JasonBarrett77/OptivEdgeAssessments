@@ -130,9 +130,43 @@ the fields and their operators are typed into the template a second time.
     </div>
     {% endif %}
 
+    {% comment %}
+    WHAT THE ENGAGEMENT'S SCOPE DID TO THIS PAGE, said out loud. The Zones page reads its
+    Appliance and Vsys off the enforcement point and now shows only the points in scope
+    (Jason, 2026-12-11), which means rows exist that this page is not showing - and an
+    assessor authoring a control query here has to know that, because finding generation does
+    NOT filter by scope. A page that hides rows silently makes a preview disagree with the run.
+    {% endcomment %}
+    {% if scope_hidden_count %}
+    <div class="mb-2 shrink-0 border border-slate-300 bg-slate-50 px-2 py-1.5 text-[11px] text-slate-600">
+        {% comment %}
+        The LABEL is deliberately not in this sentence. It is plural - "Zones" - so
+        "1 zones row is hidden" is what naming it produces, and the page's own heading
+        already says what is being listed.
+        {% endcomment %}
+        In scope only: {{ scope_hidden_count }} row{{ scope_hidden_count|pluralize }} on
+        enforcement points outside this engagement {{ scope_hidden_count|pluralize:"is,are" }} hidden.
+        <a href="{{ scope_all_url }}" class="font-medium text-blue-700 underline hover:text-blue-900">Show all</a>
+    </div>
+    {% elif scope_filter_lifted %}
+    <div class="mb-2 shrink-0 border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-slate-700">
+        Showing every row, including enforcement points outside this engagement.
+        <a href="{{ scope_in_scope_url }}" class="font-medium text-blue-700 underline hover:text-blue-900">In scope only</a>
+    </div>
+    {% elif scope_not_declared %}
+    <div class="mb-2 shrink-0 border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-slate-700">
+        No enforcement point is marked in scope, so nothing is being hidden. Choose scope to
+        narrow this page to the engagement.
+    </div>
+    {% endif %}
+
     {% if not total_count %}
     <div class="px-4 py-8 text-center text-sm text-slate-500">
+        {% if scope_hidden_count %}
+        Every row here belongs to an enforcement point outside this engagement. <a href="{{ scope_all_url }}" class="font-medium text-blue-700 underline hover:text-blue-900">Show all</a>
+        {% else %}
         Nothing has been normalized yet.
+        {% endif %}
     </div>
     {% elif not rows %}
     <div class="px-4 py-8 text-center text-sm text-slate-500">
