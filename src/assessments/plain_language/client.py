@@ -37,14 +37,15 @@ REQUEST SHAPE, and why each piece is there:
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from dataclasses import dataclass
 from typing import Any
 
 from assessments.plain_language.exceptions import (
-    QueryWriterNotConfiguredError,
     QueryWriterRefusedError,
     QueryWriterRequestError,
+    QueryWriterSdkMissingError,
 )
 
 
@@ -82,11 +83,24 @@ def _load_sdk():
     try:
         import anthropic
     except ImportError as exc:
-        raise QueryWriterNotConfiguredError(
+        raise QueryWriterSdkMissingError(
             "The anthropic package is not installed in this environment, so a query cannot "
             "be written here. Use Copy Prompt and paste the answer into the builder instead."
         ) from exc
     return anthropic
+
+
+def sdk_is_available() -> bool:
+    """Whether the SDK could be imported, WITHOUT importing it.
+
+    `find_spec` locates the package on the path and stops there - it does not execute the
+    module - so a page can warn that writing a query will fail before anybody submits, and
+    still honour the rule that this library loads only when a key is used.
+
+    The page needs this because a stored key and an absent package look identical until the
+    submit fails: that is exactly how Jason was told his key was missing when it was not.
+    """
+    return importlib.util.find_spec("anthropic") is not None
 
 
 @dataclass(frozen=True)

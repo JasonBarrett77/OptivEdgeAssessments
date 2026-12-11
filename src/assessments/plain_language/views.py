@@ -19,6 +19,7 @@ exact case the feature exists for.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 from django.contrib import messages
 from django.http import HttpResponseRedirect
@@ -28,15 +29,21 @@ from django.views.generic import View
 from django.views.generic.edit import FormView
 
 from assessments.configuration_results import query_results_url
-from assessments.models import ConfigurationSearchState, QueryWriterSettings
+from assessments.models import (
+    ConfigurationSearchState,
+    ControlQuery,
+    QueryWriterSettings,
+)
 from assessments.plain_language.client import (
     DEFAULT_EFFORT,
     DEFAULT_MODEL,
     ClaudeQueryWriterClient,
+    sdk_is_available,
 )
 from assessments.plain_language.exceptions import (
     PlainLanguageQueryError,
     QueryWriterNotConfiguredError,
+    QueryWriterSdkMissingError,
 )
 from assessments.plain_language.forms import (
     QueryWriterRequestForm,
@@ -98,15 +105,64 @@ class QueryWriterView(FormView):
         initial = super().get_initial()
         initial["model_label"] = self._model_label()
 
+        existing = self._existing_query(initial["model_label"])
+        if existing is not None:
+            if existing.query_text:
+                # EDIT PROMPT. Words that already describe the WHOLE query exist, so the box
+                # opens on them and a change to them is a change to the description - the
+                # model rewrites from the words, which is what editing a prompt means.
+                #
+                # Sending the query as well would make these fight: the words say "all the
+                # rows I want" and the query would say "keep everything you were not asked
+                # about", so rewriting the prompt into something different would come back
+                # with clauses from the old question still in it.
+                initial["request_text"] = existing.query_text
+            else:
+                # ASK AI. Nothing describes this query in words - it was built by hand or
+                # seeded into a control - so whatever gets typed is a CHANGE to it, and the
+                # query goes with it. Without this, starting a calibration from a seeded
+                # query meant describing in prose conditions already written down exactly.
+                initial["current_query"] = json.dumps(
+                    existing.canonical_query, indent=2, sort_keys=True
+                )
+        return initial
+
+    def _existing_query(self, model_label: str):
+        """The query the person arrived from, however they arrived.
+
+        TWO WAYS IN, because a query reaches the explorer two ways. `search_state` is a query
+        somebody built or the writer wrote. `control_query` is a SEEDED query opened from a
+        control - the calibration starting point, and the one Jason actually works from - and
+        it has no state token, so supporting only the first would have left the common case
+        writing from scratch.
+
+        Returns something with `canonical_query` and `query_text`, or None. A query for
+        another model returns None rather than raising: it cannot be edited here, and the
+        writer still works - it writes a new one, which is what the empty box already meant.
+        """
         token = self.request.GET.get("search_state", "").strip()
         if token:
-            # Arriving from the builder's Edit Prompt button: the words that produced the
-            # query in front of them, so editing the request means editing what they wrote
-            # rather than starting again.
-            search_state = get_object_or_404(ConfigurationSearchState, token=token)
-            if search_state.query_text:
-                initial["request_text"] = search_state.query_text
-        return initial
+            state = get_object_or_404(ConfigurationSearchState, token=token)
+            if state.model_label != model_label:
+                return None
+            return state
+
+        control_query_pk = self.request.GET.get("control_query", "").strip()
+        if control_query_pk:
+            try:
+                saved = ControlQuery.objects.get(pk=int(control_query_pk))
+            except (ControlQuery.DoesNotExist, ValueError, TypeError):
+                return None
+            if (saved.canonical_query or {}).get("model") != model_label:
+                return None
+            return SimpleNamespace(
+                canonical_query=saved.canonical_query,
+                # A seeded query was written in JSON, not asked for in words. There is nothing
+                # to put in the request box, and inventing a description of it would put words
+                # in the person's mouth that the model would then read as their intent.
+                query_text="",
+            )
+        return None
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -121,6 +177,14 @@ class QueryWriterView(FormView):
                 ),
                 "settings_url": reverse("assessment_query_writer_settings"),
                 "is_configured": settings_row.is_configured,
+                # A stored key and an absent package look identical until a submit fails,
+                # which is how Jason was told his key was missing when it was not. `find_spec`
+                # locates the package without importing it, so the page can warn first.
+                "sdk_available": sdk_is_available(),
+                # Shown above the box so somebody can see WHICH query their words will change.
+                # Read from the bound form when there is one, so it survives the questions
+                # round trip and a validation error rather than only being right on arrival.
+                "editing_query": self._editing_query_json(context.get("form")),
                 "searchable_models": sorted(MODEL_REGISTRY),
             }
         )
@@ -129,16 +193,40 @@ class QueryWriterView(FormView):
         context.setdefault("notes", "")
         return context
 
+    @staticmethod
+    def _editing_query_json(form) -> str:
+        """The query being edited, as the page should show it - or "".
+
+        Taken from the form rather than from the URL because the page re-renders on a POST,
+        when there is no `search_state` in the address bar at all: reading the URL would make
+        the banner vanish the moment Claude asked a question.
+        """
+        if form is None:
+            return ""
+        if form.is_bound:
+            return (form.data.get("current_query") or "").strip()
+        return (form.initial.get("current_query") or "").strip()
+
     def form_valid(self, form):
         model_label = form.cleaned_data["model_label"]
         request_text = form.cleaned_data["request_text"]
         answers = form.answers_block()
+        current_query = form.cleaned_data.get("current_query")
 
         if self.request.POST.get("action") == "copy":
-            return self._render_copied_prompt(form, model_label, request_text, answers)
+            return self._render_copied_prompt(
+                form, model_label, request_text, answers, current_query
+            )
 
         try:
             client = _build_client()
+        except QueryWriterSdkMissingError as exc:
+            # ITS OWN MESSAGE, not ours. Catching the parent class alone told Jason his key
+            # was missing on a machine where it was stored and the package was not - the
+            # remedy he was given could not have worked. A missing library is not something
+            # the settings page can fix, so the error has to say what it actually is.
+            form.add_error(None, str(exc))
+            return self.form_invalid(form)
         except QueryWriterNotConfiguredError:
             form.add_error(
                 None,
@@ -149,7 +237,11 @@ class QueryWriterView(FormView):
 
         try:
             outcome = write_query(
-                model_label, request_text, client=client, answers=answers
+                model_label,
+                request_text,
+                client=client,
+                answers=answers,
+                current_query=current_query,
             )
         except PlainLanguageQueryError as exc:
             form.add_error(None, str(exc))
@@ -160,8 +252,12 @@ class QueryWriterView(FormView):
 
         return self._open_in_builder(model_label, request_text, outcome)
 
-    def _render_copied_prompt(self, form, model_label, request_text, answers):
-        prompts = build_prompts(model_label, request_text, answers=answers)
+    def _render_copied_prompt(
+        self, form, model_label, request_text, answers, current_query=None
+    ):
+        prompts = build_prompts(
+            model_label, request_text, answers=answers, current_query=current_query
+        )
         context = self.get_context_data(form=form)
         context["copied_prompt"] = prompts.as_copyable_text()
         return self.render_to_response(context)

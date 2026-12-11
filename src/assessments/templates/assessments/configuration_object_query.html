@@ -349,10 +349,11 @@ person who has learned one should not have to learn this one.
                         </a>
                         {% else %}
                         {% comment %}
-                        No prompt produced this query, so there is nothing to edit - but this
-                        is the page somebody is on when they decide the query is too fiddly to
-                        build by hand. Without this the writer is only reachable from the
-                        sidebar, with the object already forgotten.
+                        No prompt produced this query, so there are no words to edit - but the
+                        QUERY is still carried, and whatever gets typed is read as a change to
+                        it. This is the page somebody is on when a seeded query is nearly right
+                        and needs calibrating. Without this the writer is only reachable from
+                        the sidebar, with the object already forgotten.
                         {% endcomment %}
                         <a
                             href="{{ query_writer_url }}"

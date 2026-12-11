@@ -41,32 +41,46 @@ _CLAUSE_FLAG_PROPERTIES = {
 }
 
 
-def _clause_schema(entry) -> dict:
-    """One field's clause: its name pinned, its operators enumerated, its value typed.
+def _clause_schema(catalog) -> dict:
+    """ONE clause schema for the whole model, not one per field.
 
-    One schema per field rather than one schema with a field enum, so the schema itself
-    refuses what that field cannot take. The alternative - a single clause shape listing every
-    field, every operator and a string value - would accept `num_hosts contains "x"` and leave
-    the compiler to reject it on a later turn.
+    It was one per field, which let the schema itself refuse what a field cannot take -
+    `num_hosts contains "x"` could not be produced at all. That is strictly better, and it
+    does not fit: the API compiles the schema into a grammar, and an `anyOf` over 79 object
+    alternatives repeated at every nesting level is too big for it. Jason's first working
+    request, 2026-12-10, came back
 
-    THE VALUE TYPE IS THE FIELD'S OWN, not a string. Measured 2026-12-10: the compilers are
-    strictly typed and they disagree with each other. 347 of the 929 searchable fields take a
-    native JSON boolean and 99 take a native number; handing either one a string validates and
-    then fails to compile. A choice field gets its allowed values as an enum, so a value
-    outside the set cannot be produced at all.
+        400 The compiled grammar is too large, which would cause performance issues.
+
+    on `integrations.SecurityRule` - 79 fields, 237 refs, 47 KB. Two models are larger. A
+    threshold would have been a guess at a limit nobody here can measure, and the models on
+    the wrong side of it would have failed the same way in front of somebody, so the shape is
+    the same for all 75.
+
+    WHAT IS STILL ENFORCED HERE: the field name, from an enum of this model's own fields, so
+    a field that does not exist cannot be produced; the operator, from the union of the
+    model's operators; and the flags.
+
+    WHAT MOVES TO THE VALIDATOR: whether THAT operator belongs to THAT field, and whether the
+    value is the type that field takes. Both were already checked twice over -
+    `validate_search_payload` names the field and operator at fault, `compile_predicate` names
+    the type, and the repair loop sends the error back - so this costs a round trip on a
+    mistake rather than a wrong query. The field catalog in the prompt states every field's
+    operators and value type in words, which is what makes that round trip rare.
     """
-    if entry.choices:
-        value_schema = {"type": "string", "enum": list(entry.choices)}
-    else:
-        value_schema = {"type": entry.json_type}
-
+    fields = sorted(entry.name for entry in catalog)
+    operators = sorted({op for entry in catalog for op in entry.operators})
     return {
         "type": "object",
         "additionalProperties": False,
         "properties": {
-            "field": {"type": "string", "const": entry.name},
-            "op": {"type": "string", "enum": list(entry.operators)},
-            "value": value_schema,
+            "field": {"type": "string", "enum": fields},
+            "op": {"type": "string", "enum": operators},
+            # Three types rather than a string. Measured 2026-12-10: 347 of the 929 searchable
+            # fields take a native JSON boolean and 99 a native number, so a string-only value
+            # would validate and then fail to compile on 44 of the 75 models.
+            "value": {"anyOf": [{"type": "string"}, {"type": "boolean"},
+                                {"type": "number"}]},
             **_CLAUSE_FLAG_PROPERTIES,
         },
         "required": ["field", "op", "value", "negated", "case_sensitive", "include_any"],
@@ -87,14 +101,12 @@ def build_query_schema(model_label: str, *, max_depth: int = DEFAULT_MAX_DEPTH) 
     if not catalog:
         raise ValueError(f"{model_label} has no searchable fields.")
 
-    defs: dict[str, dict] = {}
-    for entry in catalog:
-        defs[f"clause_{entry.name}"] = _clause_schema(entry)
-    clause_refs = [{"$ref": f"#/$defs/clause_{entry.name}"} for entry in catalog]
+    defs: dict[str, dict] = {"clause": _clause_schema(catalog)}
+    clause_refs = [{"$ref": "#/$defs/clause"}]
 
     # Deepest level first and work outwards, so each level can name the one below by a `$ref`
     # that already exists. The deepest level is clauses only: that is what stops the cycle.
-    defs[f"node_{max_depth}"] = {"anyOf": list(clause_refs)}
+    defs[f"node_{max_depth}"] = {"$ref": "#/$defs/clause"}
     for depth in range(max_depth - 1, 0, -1):
         defs[f"group_{depth}"] = {
             "type": "object",
@@ -137,8 +149,13 @@ def build_reply_schema(model_label: str, *, max_depth: int = DEFAULT_MAX_DEPTH) 
     defs = query_schema.pop("$defs")
     defs["query"] = query_schema
 
+    # `type` and `schema`, and NOTHING ELSE. The Anthropic API rejects any other key here
+    # outright: a `name` beside the schema - which the retired OpenAI path required, and which
+    # this carried over from it - returns
+    #     400 output_config.format.name: Extra inputs are not permitted
+    # and no query is written at all. Jason hit that on his first live call, 2026-12-10.
+    # `type` is added by the client when it sends this, so only `schema` belongs here.
     return {
-        "name": "assessment_query_reply",
         "schema": {
             "type": "object",
             "additionalProperties": False,

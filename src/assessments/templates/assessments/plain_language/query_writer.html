@@ -27,12 +27,39 @@
                     {% csrf_token %}
                     {{ form.model_label }}
                     {{ form.asked_questions }}
+                    {{ form.current_query }}
+
+                    {% if editing_query %}
+                    {% comment %}
+                    WHICH query the words will change. Without this the box looks identical
+                    whether it is about to write a new query or edit the one somebody came
+                    from, and the difference decides what they should type.
+                    {% endcomment %}
+                    <div class="border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                        <p class="font-medium">Editing the query you came from.</p>
+                        <p class="pt-1 text-xs text-slate-500">
+                            Describe the change you want, not the whole query. Everything you do not
+                            mention is kept as it is.
+                        </p>
+                        <details class="pt-2">
+                            <summary class="cursor-pointer text-xs font-medium text-blue-700">Show the query being edited</summary>
+                            <pre class="mt-2 overflow-x-auto border border-slate-200 bg-white p-2 text-xs text-slate-700">{{ editing_query }}</pre>
+                        </details>
+                    </div>
+                    {% endif %}
 
                     {% if not is_configured %}
                     <div class="border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-slate-700">
                         No Claude API key is set, so Write Query will not work.
                         <a href="{{ settings_url }}" class="font-medium text-blue-700 underline">Set one</a>,
                         or use <span class="font-medium">Copy Prompt</span> below, which needs no key.
+                    </div>
+                    {% elif not sdk_available %}
+                    {# A key is stored, so the key banner would be wrong - the library is what is missing. #}
+                    <div class="border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-slate-700">
+                        The <span class="font-mono">anthropic</span> package is not installed here, so Write Query
+                        will not work even though a key is set. Install it, or use
+                        <span class="font-medium">Copy Prompt</span> below, which needs neither.
                     </div>
                     {% endif %}
 

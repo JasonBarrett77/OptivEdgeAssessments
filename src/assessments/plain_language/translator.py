@@ -118,15 +118,25 @@ def build_prompts(
     request_text: str,
     *,
     answers: str = "",
+    current_query: dict | None = None,
     max_depth: int = DEFAULT_MAX_DEPTH,
 ) -> QueryWriterPrompts:
-    """What would be sent for this request, without sending it."""
+    """What would be sent for this request, without sending it.
+
+    `current_query` is here for the same reason it is on `write_query`: Copy Prompt exists so
+    a restricted environment gets the SAME request, and a copied prompt that silently dropped
+    the query being edited would send somebody to a chat session to be told to write one from
+    scratch.
+    """
     return QueryWriterPrompts(
         system_prompt=build_system_prompt(model_label),
         request_prompt=build_request_prompt(
             request_text,
             answers=answers,
             grounding_context=_grounding_context(model_label, request_text),
+            current_query_json=(
+                json.dumps(current_query, indent=2, sort_keys=True) if current_query else ""
+            ),
         ),
         response_schema=build_reply_schema(model_label, max_depth=max_depth),
         model_label=model_label,
@@ -220,6 +230,7 @@ def write_query(
     *,
     client,
     answers: str = "",
+    current_query: dict | None = None,
     max_attempts: int = DEFAULT_MAX_ATTEMPTS,
     max_depth: int = DEFAULT_MAX_DEPTH,
 ) -> WrittenQuery | AskedQuestions:
@@ -236,6 +247,11 @@ def write_query(
     system_prompt = build_system_prompt(model_label)
     response_schema = build_reply_schema(model_label, max_depth=max_depth)
     grounding_context = _grounding_context(model_label, trimmed)
+    # Sorted keys and indented, because the model is asked to leave untouched clauses
+    # byte-identical and this is the text it is being asked to match.
+    current_query_json = (
+        json.dumps(current_query, indent=2, sort_keys=True) if current_query else ""
+    )
 
     previous: QueryWriterReply | None = None
     last_error: str | None = None
@@ -243,7 +259,10 @@ def write_query(
     for attempt in range(1, max_attempts + 1):
         if attempt == 1:
             user_prompt = build_request_prompt(
-                trimmed, answers=answers, grounding_context=grounding_context
+                trimmed,
+                answers=answers,
+                grounding_context=grounding_context,
+                current_query_json=current_query_json,
             )
         else:
             user_prompt = build_repair_prompt(
@@ -254,6 +273,7 @@ def write_query(
                 validation_error=last_error or "Unknown validation error.",
                 answers=answers,
                 grounding_context=grounding_context,
+                current_query_json=current_query_json,
             )
 
         reply = client.generate_structured_json(

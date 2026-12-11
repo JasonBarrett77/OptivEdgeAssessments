@@ -42,6 +42,10 @@ class QueryWriterRequestForm(forms.Form):
         ),
     )
     asked_questions = forms.CharField(required=False, widget=forms.HiddenInput)
+    #: The query the person arrived with, when they came from one. Hidden rather than shown in
+    #: a box: this is not something to retype, and it has to survive the questions round trip
+    #: or the second submit would turn an edit into a rewrite.
+    current_query = forms.CharField(required=False, widget=forms.HiddenInput)
     answers = forms.CharField(
         required=False,
         label="Your answers",
@@ -77,6 +81,49 @@ class QueryWriterRequestForm(forms.Form):
         if not isinstance(parsed, list):
             return []
         return [str(item) for item in parsed if str(item).strip()]
+
+    def clean_current_query(self):
+        """The query being edited, as a dict - or nothing, which means write a new one.
+
+        REFUSED RATHER THAN IGNORED when it is present and wrong. `asked_questions` above is
+        tolerant because losing it costs a round trip; losing this costs every clause the
+        person started with, and they would see a plausible query rather than an error. A
+        query for another model is the same failure the explorer already refuses by name: its
+        fields do not exist here, so an edit of it could only be a rewrite wearing its words.
+        """
+        return (self.cleaned_data.get("current_query") or "").strip()
+
+    def clean(self):
+        """Parse the query being edited HERE, not in its own cleaner.
+
+        A field cleaner raises against the field, and this field is hidden - the template
+        renders no errors for a hidden input, so the page would have come back looking fine
+        with the request silently refused. Raising from `clean` puts it among the non-field
+        errors, which the page does show.
+        """
+        cleaned = super().clean()
+        raw = (cleaned.get("current_query") or "").strip()
+        if not raw:
+            cleaned["current_query"] = None
+            return cleaned
+
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise forms.ValidationError(
+                "The query to edit could not be read. Go back to the builder and try again."
+            ) from exc
+        if not isinstance(parsed, dict):
+            raise forms.ValidationError("The query to edit is not a query.")
+
+        model_label = cleaned.get("model_label")
+        stated = parsed.get("model")
+        if model_label and stated and stated != model_label:
+            raise forms.ValidationError(
+                f"The query to edit targets {stated}, not {model_label}."
+            )
+        cleaned["current_query"] = parsed
+        return cleaned
 
     def answers_block(self) -> str:
         """The questions and their answers, as the prompt should see them.

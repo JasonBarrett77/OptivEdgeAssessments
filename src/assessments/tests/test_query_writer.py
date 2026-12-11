@@ -20,7 +20,12 @@ from unittest import mock
 from django.test import TestCase
 from django.urls import reverse
 
-from assessments.models import ConfigurationSearchState, QueryWriterSettings
+from assessments.models import (
+    ConfigurationSearchState,
+    Control,
+    ControlQuery,
+    QueryWriterSettings,
+)
 from assessments.plain_language.client import (
     DEFAULT_EFFORT,
     DEFAULT_MODEL,
@@ -31,6 +36,7 @@ from assessments.plain_language.exceptions import (
     PlainLanguageQueryError,
     QueryWriterInvalidQueryError,
     QueryWriterNotConfiguredError,
+    QueryWriterSdkMissingError,
     QueryWriterRefusedError,
     QueryWriterRequestError,
 )
@@ -54,6 +60,7 @@ from assessments.plain_language.translator import (
 )
 from assessments.plain_language.client import ClaudeQueryWriterClient
 from assessments.search.compiler import compile_predicate
+from assessments.search.syntax import validate_search_payload
 from assessments.search.exceptions import SearchSyntaxError
 from assessments.search.registry import MODEL_REGISTRY
 from optivedge_integrations.integrations.models import (
@@ -320,32 +327,57 @@ class ReplySchemaTests(TestCase):
             used = {ref.split("/")[-1] for ref in self._refs(schema)}
             self.assertFalse(used - named, f"{model_label} has dangling references")
 
-    def test_a_clause_only_offers_the_operators_its_own_field_takes(self):
-        """One schema per field, not one schema with a field enum.
+    def test_a_clause_can_only_name_a_field_this_model_has(self):
+        """What the schema still refuses outright.
 
-        The alternative accepts `num_hosts contains x` and leaves the compiler to reject it a
-        turn later.
+        It was one schema per field, which also refused the wrong operator and the wrong value
+        type. That does not fit - see `_clause_schema` - so what survives here is the field
+        name, and the pairing moves to the validator. The test below proves it is caught
+        there, so this is a guarantee relocated rather than dropped.
         """
-        defs = build_reply_schema(ADDRESS_MODEL)["schema"]["$defs"]
-        num_hosts = defs["clause_num_hosts"]["properties"]["op"]["enum"]
-        self.assertIn("gt", num_hosts)
-        self.assertNotIn("contains", num_hosts)
-        name_ops = defs["clause_name"]["properties"]["op"]["enum"]
-        self.assertIn("contains", name_ops)
-        self.assertNotIn("gt", name_ops)
+        clause_schema = build_reply_schema(ADDRESS_MODEL)["schema"]["$defs"]["clause"]
+        fields = clause_schema["properties"]["field"]["enum"]
+        self.assertIn("is_edl", fields)
+        self.assertIn("num_hosts", fields)
+        # A field of another model, which is what a schema-less `field` would let through.
+        self.assertNotIn("disabled", fields)
 
-    def test_the_schema_types_each_value_as_its_own_field_requires(self):
-        """So a wrong-typed value cannot be produced at all, rather than being repaired."""
-        defs = build_reply_schema(ADDRESS_MODEL)["schema"]["$defs"]
-        self.assertEqual(defs["clause_is_edl"]["properties"]["value"]["type"], "boolean")
-        self.assertEqual(defs["clause_num_hosts"]["properties"]["value"]["type"], "integer")
-        self.assertEqual(defs["clause_name"]["properties"]["value"]["type"], "string")
+    def test_a_value_may_be_any_of_the_three_types_the_compilers_take(self):
+        """Measured 2026-12-10: 347 fields take a boolean and 99 a number.
 
-    def test_a_choice_field_can_only_produce_one_of_its_own_values(self):
-        defs = build_reply_schema(ADDRESS_MODEL)["schema"]["$defs"]
-        allowed = defs["clause_address_type"]["properties"]["value"]["enum"]
-        self.assertIn("ip_netmask", allowed)
-        self.assertNotIn("x", allowed)
+        A string-only value would validate and then fail to compile on 44 of the 75 models,
+        which is the defect this feature shipped with before the probe was written.
+        """
+        clause_schema = build_reply_schema(ADDRESS_MODEL)["schema"]["$defs"]["clause"]
+        types = {option["type"] for option in clause_schema["properties"]["value"]["anyOf"]}
+        self.assertEqual(types, {"string", "boolean", "number"})
+
+    def test_the_schema_stays_small_enough_for_the_api_to_compile(self):
+        """The 400 that one schema per field produced, pinned so it cannot come back.
+
+        `integrations.SecurityRule` was 47 KB and 237 refs and returned "The compiled grammar
+        is too large". The ceiling below is not the API's - nobody here can measure that - it
+        is an order of magnitude under what failed, which is the point: a change that starts
+        multiplying defs per field again trips this on a laptop rather than in front of
+        somebody writing a query.
+        """
+        worst = max(
+            (len(json.dumps(build_reply_schema(model_label))), model_label)
+            for model_label in MODEL_REGISTRY
+        )
+        self.assertLess(worst[0], 10000, f"{worst[1]} schema is {worst[0]} bytes")
+
+    def test_the_wrong_operator_for_a_field_is_caught_by_the_validator(self):
+        """Where the guarantee the schema used to give now lives.
+
+        `num_hosts contains "x"` was impossible to produce; now it is possible and refused,
+        with the field and operator named, so the repair loop can send the error back.
+        """
+        bad = query(ADDRESS_MODEL, clause("num_hosts", "contains", "x"))
+        with self.assertRaises(SearchSyntaxError) as caught:
+            validate_search_payload(bad)
+        self.assertIn("num_hosts", str(caught.exception))
+        self.assertIn("contains", str(caught.exception))
 
     def test_the_deepest_level_holds_clauses_and_no_group(self):
         """What stops the cycle. The deepest node must offer no group to nest into."""
@@ -731,7 +763,7 @@ class CopyPromptTests(TestCase):
         text = build_prompts(ADDRESS_MODEL, "show me the EDLs").as_copyable_text()
         self.assertIn("is_edl", text)
         self.assertIn("show me the EDLs", text)
-        self.assertIn("clause_is_edl", text)
+        self.assertIn("\"clause\"", text)
         self.assertIn(ADDRESS_MODEL, text)
 
 
@@ -786,17 +818,45 @@ class RequestShapeTests(TestCase):
         """
         client, captured = self._capture(response=self._response())
         client.generate_structured_json(
-            system_prompt="rules", user_prompt="ask", response_format={"name": "x", "schema": {}}
+            system_prompt="rules", user_prompt="ask", response_format={"schema": {}}
         )
         self.assertEqual(captured["model"], DEFAULT_MODEL)
         self.assertEqual(captured["output_config"]["effort"], DEFAULT_EFFORT)
         self.assertEqual(captured["thinking"], {"type": "adaptive"})
         self.assertEqual(captured["output_config"]["format"]["type"], "json_schema")
 
+    def test_the_format_carries_the_schema_and_nothing_the_api_refuses(self):
+        """The API rejects an unknown key beside the schema, and this sends the real one.
+
+        The capture tests above used a hand-written `response_format`, so a key the builder
+        added but the API refuses was invisible to them: they asserted the `type` was right
+        and never that nothing else was there. `build_reply_schema` carried a `name`, left
+        over from the retired OpenAI path, and the first live request came back
+
+            400 output_config.format.name: Extra inputs are not permitted
+
+        so no query was written at all. This builds the format the way the view does and
+        asserts the exact key set the API accepts.
+        """
+        client, captured = self._capture(response=self._response())
+        client.generate_structured_json(
+            system_prompt="rules",
+            user_prompt="ask",
+            response_format=build_reply_schema("integrations.SecurityRule"),
+        )
+        sent = captured["output_config"]["format"]
+        self.assertEqual(
+            set(sent),
+            {"type", "schema"},
+            "output_config.format takes `type` and `schema` only; anything else is a 400.",
+        )
+        self.assertEqual(sent["type"], "json_schema")
+        self.assertEqual(sent["schema"]["type"], "object")
+
     def test_the_system_prompt_is_marked_cacheable(self):
         client, captured = self._capture(response=self._response())
         client.generate_structured_json(
-            system_prompt="rules", user_prompt="ask", response_format={"name": "x", "schema": {}}
+            system_prompt="rules", user_prompt="ask", response_format={"schema": {}}
         )
         self.assertEqual(
             captured["system"][0]["cache_control"], {"type": "ephemeral"}
@@ -812,7 +872,7 @@ class RequestShapeTests(TestCase):
         )
         with self.assertRaises(QueryWriterRefusedError):
             client.generate_structured_json(
-                system_prompt="r", user_prompt="a", response_format={"name": "x", "schema": {}}
+                system_prompt="r", user_prompt="a", response_format={"schema": {}}
             )
 
     def test_a_truncated_answer_is_an_error_rather_than_a_parse_failure(self):
@@ -821,7 +881,7 @@ class RequestShapeTests(TestCase):
         )
         with self.assertRaises(QueryWriterRequestError):
             client.generate_structured_json(
-                system_prompt="r", user_prompt="a", response_format={"name": "x", "schema": {}}
+                system_prompt="r", user_prompt="a", response_format={"schema": {}}
             )
 
     def test_a_missing_key_is_refused_at_construction(self):
@@ -945,6 +1005,57 @@ class QueryWriterPageTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("is_edl", response.context["copied_prompt"])
         self.assertIn("show me the EDLs", response.context["copied_prompt"])
+
+    def test_a_missing_package_is_not_reported_as_a_missing_key(self):
+        """The page told Jason the wrong thing, and sent him to a remedy that cannot work.
+
+        On 2026-12-10 his key WAS stored and `anthropic` was not installed, and the page said
+        "No Claude API key is set. Set one on the settings page." Setting it again would have
+        changed nothing. The view caught the shared parent class and substituted its own
+        no-key wording, discarding the accurate message the exception carried.
+
+        The old test asserted the no-key message from a no-key state, so it could never have
+        caught this. This one puts the page in the state he was actually in.
+        """
+        settings_row = QueryWriterSettings.singleton()
+        settings_row.api_key = "sk-ant-stored-and-valid"
+        settings_row.save()
+
+        with mock.patch(
+            "assessments.plain_language.client._load_sdk",
+            side_effect=QueryWriterSdkMissingError(
+                "The anthropic package is not installed in this environment, so a query "
+                "cannot be written here. Use Copy Prompt and paste the answer into the "
+                "builder instead."
+            ),
+        ):
+            response = self.client.post(
+                self.url,
+                {
+                    "model_label": ADDRESS_MODEL,
+                    "request_text": "show me the EDLs",
+                    "action": "write",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "anthropic package is not installed")
+        self.assertNotContains(response, "No Claude API key is set")
+
+    def test_the_page_warns_about_a_missing_package_before_anybody_submits(self):
+        """A stored key and an absent library look identical until the submit fails."""
+        settings_row = QueryWriterSettings.singleton()
+        settings_row.api_key = "sk-ant-stored-and-valid"
+        settings_row.save()
+
+        with mock.patch(
+            "assessments.plain_language.views.sdk_is_available", return_value=False
+        ):
+            response = self.client.get(self.url)
+
+        self.assertFalse(response.context["sdk_available"])
+        self.assertContains(response, "package is not installed here")
+        self.assertNotContains(response, "No Claude API key is set")
 
     def test_write_query_with_no_key_says_what_to_do_instead(self):
         response = self.client.post(
@@ -1128,6 +1239,50 @@ class BuilderPageEntryPointTests(TestCase):
         self.assertIn(f"model={RULE_MODEL}", response.context["query_writer_url"])
         self.assertContains(response, "Ask AI")
 
+    def test_ask_ai_carries_the_query_the_page_is_standing_on(self):
+        """Opening on an empty box is what made a calibration start from nothing.
+
+        The page has a query; Ask AI used to send only the model, so the conditions already
+        written down exactly had to be described again in prose.
+        """
+        state = ConfigurationSearchState.objects.create(
+            model_label=RULE_MODEL,
+            query_text="",
+            canonical_query=query(RULE_MODEL, clause("disabled", "eq", "true")),
+        )
+        response = self.client.get(
+            SECURITY_PAGE, {"search_state": str(state.token), "edit_search": "1"}
+        )
+        writer_url = response.context["query_writer_url"]
+        self.assertIn(f"search_state={state.token}", writer_url)
+
+    def test_ask_ai_carries_a_seeded_control_query(self):
+        """`?control_query=<pk>` has no state token, and it is where a calibration starts."""
+        control = Control.objects.create(
+            control_id="PAN-TEST-ENTRY-001",
+            name="Starting point",
+            control_type=Control.ControlType.SECURITY_RULE,
+            description="Prototype.",
+            default_severity=Control.Severity.MEDIUM,
+        )
+        saved = ControlQuery.objects.create(
+            control=control,
+            name="Baseline",
+            is_baseline=True,
+            is_active=True,
+            canonical_query=query(RULE_MODEL, clause("disabled", "eq", "true")),
+        )
+        response = self.client.get(
+            SECURITY_PAGE, {"control_query": saved.pk, "edit_search": "1"}
+        )
+        self.assertIn(f"control_query={saved.pk}", response.context["query_writer_url"])
+
+    def test_ask_ai_carries_nothing_when_the_page_has_no_query(self):
+        response = self.client.get(SECURITY_PAGE, {"edit_search": "1"})
+        writer_url = response.context["query_writer_url"]
+        self.assertNotIn("search_state=", writer_url)
+        self.assertNotIn("control_query=", writer_url)
+
     def test_what_the_writer_assumed_is_shown_above_the_rows(self):
         """These rows get read as findings about a customer's firewall. An assumption nobody
         can see is one nobody can correct."""
@@ -1214,3 +1369,234 @@ class SecurityRuleConceptTests(TestCase):
         concept_names = {concept.name for concept in concepts}
         self.assertIn("source_zone", concept_names)
         self.assertNotIn("grounded_source_address", concept_names)
+
+
+class EditingAnExistingQueryTests(TestCase):
+    """Arriving from a query means changing it, not writing one from nothing.
+
+    Jason's working practice, in his words on 2026-12-10: "When using ask AI from an existing
+    query, I want the existing query to be sent with the prompt as an edit to the query." A
+    calibration starts from a seeded query, and before this the writer opened on an empty box
+    and ignored it - so the conditions already expressed exactly in JSON had to be described
+    again in prose, and anything left out was silently dropped from the result.
+    """
+
+    def setUp(self):
+        self.url = reverse("assessment_query_writer")
+        self.existing = query(
+            ADDRESS_MODEL,
+            clause("is_edl", "eq", True),
+            clause("name", "contains", "oep-"),
+        )
+
+    def _state(self, *, query_text="", canonical=None, model_label=ADDRESS_MODEL):
+        return ConfigurationSearchState.objects.create(
+            model_label=model_label,
+            query_text=query_text,
+            canonical_query=canonical if canonical is not None else self.existing,
+        )
+
+    # ---- what reaches the model -------------------------------------------------------
+
+    def test_the_prompt_carries_the_query_and_asks_for_a_change(self):
+        writer = FakeQueryWriter([reply("query", model_label=ADDRESS_MODEL,
+                                        query_body=self.existing)])
+        write_query(
+            ADDRESS_MODEL,
+            "also exclude the disabled ones",
+            client=writer,
+            current_query=self.existing,
+        )
+        sent = writer.calls[0]["user_prompt"]
+        self.assertIn('"is_edl"', sent)
+        self.assertIn('"contains"', sent)
+        self.assertIn("wants it CHANGED", sent)
+        self.assertIn("also exclude the disabled ones", sent)
+
+    def test_the_prompt_forbids_returning_only_what_changed(self):
+        """A patch would silently delete every clause it left out.
+
+        The reply schema has one shape and the builder opens on whatever it holds, so a
+        partial query is not rejected anywhere - it just asks a different question.
+        """
+        writer = FakeQueryWriter([reply("query", model_label=ADDRESS_MODEL,
+                                        query_body=self.existing)])
+        write_query(
+            ADDRESS_MODEL, "drop the name condition", client=writer,
+            current_query=self.existing,
+        )
+        sent = writer.calls[0]["user_prompt"]
+        self.assertIn("COMPLETE query", sent)
+        self.assertIn("not just what changed", sent)
+        self.assertIn("EXACTLY as it is", sent)
+
+    def test_without_a_query_it_still_asks_for_a_new_one(self):
+        writer = FakeQueryWriter([reply("query", model_label=ADDRESS_MODEL,
+                                        query_body=self.existing)])
+        write_query(ADDRESS_MODEL, "the EDLs", client=writer)
+        sent = writer.calls[0]["user_prompt"]
+        self.assertIn("Write a query for this request:", sent)
+        self.assertNotIn("wants it CHANGED", sent)
+
+    def test_a_repair_round_is_still_an_edit(self):
+        """The repair prompt names the request but not what it was changing.
+
+        Left alone, a rejected edit would come back on the second attempt as a query written
+        from nothing - every clause the person started with gone, and no error to show for it.
+        """
+        writer = FakeQueryWriter(
+            [
+                reply(
+                    "query",
+                    model_label=ADDRESS_MODEL,
+                    query_body=query(ADDRESS_MODEL, clause("not_a_field", "eq", "x")),
+                ),
+                reply(
+                    "query",
+                    model_label=ADDRESS_MODEL,
+                    query_body=query(ADDRESS_MODEL, clause("is_edl", "eq", True)),
+                ),
+            ]
+        )
+        write_query(
+            ADDRESS_MODEL, "also exclude disabled", client=writer,
+            current_query=self.existing,
+        )
+        self.assertEqual(len(writer.calls), 2)
+        repair = writer.calls[1]["user_prompt"]
+        self.assertIn("THIS IS AN EDIT", repair)
+        self.assertIn('"contains"', repair)
+
+    def test_copy_prompt_carries_the_edit_too(self):
+        """Copy Prompt exists so a restricted environment gets the SAME request.
+
+        Dropping the query here would send somebody to a chat session and have them told to
+        write one from scratch - the exact work this feature removes.
+        """
+        prompts = build_prompts(
+            ADDRESS_MODEL, "also exclude disabled", current_query=self.existing
+        )
+        text = prompts.as_copyable_text()
+        self.assertIn("wants it CHANGED", text)
+        self.assertIn('"is_edl"', text)
+
+    # ---- how the page gets there ------------------------------------------------------
+
+    def test_arriving_from_a_built_query_opens_as_an_edit(self):
+        state = self._state()
+        response = self.client.get(
+            self.url, {"model": ADDRESS_MODEL, "search_state": str(state.token)}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("is_edl", response.context["editing_query"])
+        self.assertContains(response, "Editing the query you came from")
+
+    def test_arriving_from_a_seeded_control_query_opens_as_an_edit(self):
+        """The calibration starting point, and the one with no state token.
+
+        A seeded query is opened from a control by `?control_query=<pk>`, so supporting only
+        `search_state` would have left the common case writing from scratch.
+        """
+        control = Control.objects.create(
+            control_id="PAN-TEST-EDIT-001",
+            name="Starting point",
+            control_type=Control.ControlType.COVERAGE,
+            description="Prototype.",
+            default_severity=Control.Severity.MEDIUM,
+        )
+        saved = ControlQuery.objects.create(
+            control=control,
+            name="Baseline",
+            is_baseline=True,
+            is_active=True,
+            canonical_query=self.existing,
+        )
+        response = self.client.get(
+            self.url, {"model": ADDRESS_MODEL, "control_query": saved.pk}
+        )
+        self.assertIn("is_edl", response.context["editing_query"])
+
+    def test_edit_prompt_rewrites_from_the_words_rather_than_editing(self):
+        """Words that describe the WHOLE query and a query to preserve would fight.
+
+        Edit Prompt opens on the description that produced the query, so changing it means
+        changing what the person asked for. Sending the query as well would keep clauses from
+        the old question in an answer to a new one.
+        """
+        state = self._state(query_text="every EDL whose name starts with oep-")
+        response = self.client.get(
+            self.url, {"model": ADDRESS_MODEL, "search_state": str(state.token)}
+        )
+        self.assertEqual(response.context["editing_query"], "")
+        self.assertEqual(
+            response.context["form"].initial["request_text"],
+            "every EDL whose name starts with oep-",
+        )
+
+    def test_a_query_for_another_model_is_not_opened_as_an_edit(self):
+        """Its fields do not exist here, so editing it could only be a rewrite."""
+        state = self._state(model_label=RULE_MODEL, canonical=query(RULE_MODEL))
+        response = self.client.get(
+            self.url, {"model": ADDRESS_MODEL, "search_state": str(state.token)}
+        )
+        self.assertEqual(response.context["editing_query"], "")
+
+    def test_the_query_survives_claude_asking_a_question(self):
+        """The hidden field, not the URL - a POST has no search_state in the address bar.
+
+        Without it the second submit would turn the edit into a rewrite, which is the same
+        silent clause loss by a different route.
+        """
+        settings_row = QueryWriterSettings.singleton()
+        settings_row.api_key = "sk-ant-test"
+        settings_row.save()
+
+        writer = FakeQueryWriter(
+            [reply("questions", model_label=ADDRESS_MODEL, questions=["Which ones?"])]
+        )
+        with mock.patch(
+            "assessments.plain_language.views._build_client", return_value=writer
+        ):
+            response = self.client.post(
+                self.url,
+                {
+                    "model_label": ADDRESS_MODEL,
+                    "request_text": "also exclude disabled",
+                    "current_query": json.dumps(self.existing),
+                    "action": "write",
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("is_edl", response.context["editing_query"])
+        self.assertEqual(response.context["asked_questions"], ["Which ones?"])
+
+    def test_a_query_that_cannot_be_read_is_refused_rather_than_ignored(self):
+        """Losing this silently costs every clause the person started with.
+
+        `asked_questions` next to it is deliberately tolerant, because losing that costs one
+        round trip. This one would return a plausible query that answers a different
+        question, with nothing on screen to say so.
+        """
+        response = self.client.post(
+            self.url,
+            {
+                "model_label": ADDRESS_MODEL,
+                "request_text": "also exclude disabled",
+                "current_query": "{not json",
+                "action": "copy",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "could not be read")
+
+    def test_a_query_for_the_wrong_model_is_refused_on_submit(self):
+        response = self.client.post(
+            self.url,
+            {
+                "model_label": ADDRESS_MODEL,
+                "request_text": "also exclude disabled",
+                "current_query": json.dumps(query(RULE_MODEL)),
+                "action": "copy",
+            },
+        )
+        self.assertContains(response, "targets integrations.SecurityRule")

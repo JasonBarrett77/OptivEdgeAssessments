@@ -134,13 +134,29 @@ def build_request_prompt(
     *,
     answers: str = "",
     grounding_context: str = "",
+    current_query_json: str = "",
 ) -> str:
     """The person's request, plus anything that has been established since.
 
     `answers` carries their reply to questions asked on an earlier turn. It is appended rather
     than merged into the request text, so the original wording stays visible to the model and
     to the person - the explorer's Edit Prompt button reads that same original text back.
+
+    `current_query_json` turns this from WRITING into EDITING. Jason's working practice is to
+    start from a seeded query and calibrate it, so arriving at the writer from a query that
+    already exists and having it ignored means retyping, in prose, conditions that are already
+    expressed exactly. When it is present the request is a change to that query, and the words
+    are read against it - "and the source is a template" means add a clause, not write a
+    one-clause query about templates.
     """
+    if current_query_json.strip():
+        return _build_edit_prompt(
+            request_text,
+            answers=answers,
+            grounding_context=grounding_context,
+            current_query_json=current_query_json.strip(),
+        )
+
     lines = ["Write a query for this request:", "", request_text.strip()]
 
     if grounding_context:
@@ -161,6 +177,79 @@ def build_request_prompt(
     return "\n".join(lines)
 
 
+def _build_edit_prompt(
+    request_text: str,
+    *,
+    answers: str,
+    grounding_context: str,
+    current_query_json: str,
+) -> str:
+    """The same request, read as a change to a query that already exists.
+
+    THE WHOLE QUERY COMES BACK, NOT A PATCH. The reply schema has one shape and the builder
+    opens on whatever it holds, so a model that returned only the changed clause would silently
+    delete every other condition - a query that looks edited and asks a different question.
+
+    The instruction to leave untouched clauses BYTE-IDENTICAL is doing real work. A model
+    rewriting a clause it was not asked about - the same condition expressed with a different
+    operator, or a value tidied - produces a query that is defensible in isolation and is not
+    the one the person calibrated. Where the clauses came from a seeded control, that drift is
+    invisible until a run grades differently.
+    """
+    lines = [
+        "This person has a query already, and wants it CHANGED. Their words below describe"
+        " the change, not a new query written from nothing.",
+        "",
+        "The query they have now:",
+        "",
+        current_query_json,
+        "",
+        "The change they want:",
+        "",
+        request_text.strip(),
+        "",
+        "HOW TO EDIT:",
+        "- Return the COMPLETE query, every clause, not just what changed. The reply replaces"
+        " the query above outright.",
+        "- Keep every clause they did not ask you to change EXACTLY as it is: same field, same"
+        " operator, same value, same negated, case_sensitive and include_any. Do not improve"
+        " one, do not re-express it, do not reorder the group.",
+        "- Read their words against the query. A condition they state is one to ADD or to"
+        " REPLACE in it, not the whole of what they want - everything else still applies.",
+        "- Where their words contradict a clause that is there, their words win: change that"
+        " clause and leave the rest.",
+        "- Removing a condition is a change like any other. If they say to drop one, drop that"
+        " clause and keep the others.",
+        "- If the change needs a different group operator - they want rows matching EITHER"
+        " condition where the query says and - change it, and say so in notes.",
+    ]
+
+    if grounding_context:
+        lines.extend(["", grounding_context.strip()])
+
+    if answers.strip():
+        lines.extend(
+            [
+                "",
+                "You asked for clarification and the person answered:",
+                answers.strip(),
+                "",
+                "Make the change now. Do not ask again - not to confirm their answer, not"
+                " about something their answer brought to mind, not about anything. Make the"
+                " best change their answer allows and put what you assumed in notes.",
+            ]
+        )
+
+    lines.extend(
+        [
+            "",
+            "Put in `notes` what you CHANGED, in a sentence - not a description of the whole"
+            " query. The person can already see the query they started with.",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def build_repair_prompt(
     *,
     request_text: str,
@@ -168,18 +257,36 @@ def build_repair_prompt(
     validation_error: str,
     answers: str = "",
     grounding_context: str = "",
+    current_query_json: str = "",
 ) -> str:
     """What to send after a query came back invalid.
 
     The error is the tool's own validator talking, so it names the field or operator at fault.
     Sending it back is what turns one bad attempt into a usable query rather than a failure the
     person has to work around.
+
+    `current_query_json` HAS TO BE REPEATED HERE. On an edit, "The request was: <text>" reads
+    on its own as a request to write a query from nothing - the thing being changed is gone
+    from the prompt. A repair round would then quietly turn an edit into a rewrite, and the
+    person would get back a query missing every clause they started with, with no error to
+    show for it.
     """
     lines = [
         "Your previous query was rejected. Fix it.",
         "",
         f"The request was: {request_text.strip()}",
     ]
+    if current_query_json.strip():
+        lines.extend(
+            [
+                "",
+                "THIS IS AN EDIT. The person already had this query, and the request above is"
+                " a change to it - return the whole changed query, keeping every clause the"
+                " request does not touch exactly as it is here:",
+                "",
+                current_query_json.strip(),
+            ]
+        )
     if answers.strip():
         lines.extend(["", "Their answers to your earlier questions:", answers.strip()])
     if grounding_context:

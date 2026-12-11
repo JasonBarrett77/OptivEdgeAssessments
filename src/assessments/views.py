@@ -1797,8 +1797,21 @@ class ConfigurationObjectView(TemplateView):
                 f"{reverse('assessment_query_writer')}"
                 f"?model={obj.search_model}&search_state={token}"
                 if prompt_text else ""),
+            # ASK AI CARRIES THE QUERY ON THE PAGE, when there is one. Without this it opened
+            # on an empty box and wrote from nothing, so starting from a seeded query - which
+            # is how a calibration begins - meant describing in prose conditions that were
+            # already written down exactly. Jason asked for this on 2026-12-10.
+            #
+            # Which parameter depends on how the query got here, and both are the explorer's
+            # own: `search_state` for one somebody built, `control_query` for a seeded one
+            # opened from a control. A previewed CONTROL carries neither on purpose - it is
+            # the union of several queries, each row graded by the first of them that matches
+            # it, not a query to edit.
             "query_writer_url": (
-                f"{reverse('assessment_query_writer')}?model={obj.search_model}"),
+                f"{reverse('assessment_query_writer')}?model={obj.search_model}"
+                + (f"&search_state={token}" if token and node is not None else "")
+                + (f"&control_query={control_query_id}"
+                   if control_query_id and not token and node is not None else "")),
             "writer_notes": writer_notes,
             "edit_search_open": self.request.GET.get("edit_search") == "1",
             # OPENING THE BUILDER KEEPS WHATEVER NAMED THE QUERY ON SCREEN. Built from the
