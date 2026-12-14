@@ -23,6 +23,7 @@ from assessments.search.security_rules.fields.destination_address_semantic impor
     compile_destination_address_semantic_clause,
 )
 from assessments.search.security_rules.fields.from_zone import compile_from_zone_clause
+from assessments.search.security_rules.fields.hostname import compile_hostname_clause
 from assessments.search.security_rules.fields.log_end import compile_log_end_clause
 from assessments.search.security_rules.fields.log_setting import compile_log_setting_clause
 from assessments.search.security_rules.fields.log_start import compile_log_start_clause
@@ -81,6 +82,7 @@ FIELD_COMPILERS = {
     "destination_address": compile_destination_address_semantic_clause,
     "destination_address_name": compile_destination_address_clause,
     "from_zone": compile_from_zone_clause,
+    "hostname": compile_hostname_clause,
     "log_end": compile_log_end_clause,
     "log_setting": compile_log_setting_clause,
     "log_start": compile_log_start_clause,
@@ -125,6 +127,7 @@ FIELD_OPERATOR_REGISTRY = {
     "destination_address": compile_destination_address_semantic_clause.SUPPORTED_OPERATORS,
     "destination_address_name": compile_destination_address_clause.SUPPORTED_OPERATORS,
     "from_zone": compile_from_zone_clause.SUPPORTED_OPERATORS,
+    "hostname": compile_hostname_clause.SUPPORTED_OPERATORS,
     "log_end": compile_log_end_clause.SUPPORTED_OPERATORS,
     "log_setting": compile_log_setting_clause.SUPPORTED_OPERATORS,
     "log_start": compile_log_start_clause.SUPPORTED_OPERATORS,

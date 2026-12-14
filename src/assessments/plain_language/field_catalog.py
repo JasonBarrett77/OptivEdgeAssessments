@@ -63,6 +63,7 @@ FIELD_NOTES = {
             "Destination object or group names, or raw destination tokens."
         ),
         "from_zone": "Source zone members.",
+        "hostname": "Hostname of the firewall the rule is on; either member of an HA pair.",
         "log_end": "End-of-session logging state using true/false string values.",
         "log_setting": "Log forwarding/profile name.",
         "log_start": "Start-of-session logging state using true/false string values.",

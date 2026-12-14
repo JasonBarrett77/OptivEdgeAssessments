@@ -10,7 +10,7 @@ import logging
 import threading
 from urllib.parse import urlencode
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from assessments.artifacts import (
     ALL_TESTED_COLUMNS,
@@ -39,6 +39,11 @@ from assessments.finding_run import (
     regenerate_findings,
 )
 from assessments.controls_catalog.drift import catalog_has_drifted
+from assessments.controls_catalog.io.query_import import (
+    apply_query_import,
+    plan_query_import,
+    validate_query_file,
+)
 from assessments.management_interface_naming import surface_label
 from assessments import remediation
 from assessments.tables import Column
@@ -857,6 +862,78 @@ class ControlQueryDeleteView(RightOverlayMixin, ControlDetailBackgroundMixin, De
 
     def get_overlay_close_url(self):
         return reverse("assessment_control_detail", kwargs={"pk": self.object.control.pk})
+
+
+class ControlQueryImportView(RightOverlayMixin, ControlDetailBackgroundMixin, TemplateView):
+    """Replace a control's queries from a file: choose it, read what would change, confirm.
+
+    The validated file rides in the preview form rather than in the session, so two tabs cannot
+    apply each other's file, and it is validated again when it comes back.
+    """
+
+    template_name = "assessments/control_query_import.html"
+    overlay_panel_class = "w-[44rem] max-w-[calc(100vw-15rem)]"
+    #: Under Django's 2.5 MB limit on a form post, because the preview sends the file back as one.
+    MAX_FILE_BYTES = 2 * 1024 * 1024
+
+    def get_overlay_close_url(self):
+        return reverse("assessment_control_detail", kwargs={"pk": self.kwargs["pk"]})
+
+    def get_context_data(self, **kwargs):
+        kwargs.setdefault("control", get_object_or_404(Control, pk=self.kwargs["pk"]))
+        return super().get_context_data(**kwargs)
+
+    def _render(self, **context):
+        return self.render_to_response(self.get_context_data(**context))
+
+    def post(self, request, *args, **kwargs):
+        control = get_object_or_404(Control, pk=self.kwargs["pk"])
+        confirmed = "payload" in request.POST
+        try:
+            if confirmed:
+                text = request.POST["payload"]
+            else:
+                upload = request.FILES.get("query_file")
+                if upload is None:
+                    raise ValidationError("Choose a query file to import.")
+                if upload.size > self.MAX_FILE_BYTES:
+                    raise ValidationError("That file is over 2 MB, which is too big to import.")
+                text = upload.read().decode("utf-8-sig")
+            payload = json.loads(text)
+            queries = validate_query_file(control, payload)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return self._render(control=control, import_error="That file is not valid JSON.")
+        except ValidationError as exc:
+            return self._render(control=control, import_error=" ".join(exc.messages))
+
+        if not confirmed:
+            changes = plan_query_import(control, queries)
+            return self._render(
+                control=control, changes=changes,
+                change_counts=Counter(change.change for change in changes).items(),
+                run_count=AssessmentRun.objects.count(),
+                payload=json.dumps(payload, separators=(",", ":")))
+
+        # The same three refusals Run Findings makes: each is reading the queries or the
+        # findings this is about to replace.
+        if findings_run_in_progress() is not None:
+            blocked = "A findings run is in progress. Import once it finishes."
+        elif artifact_store.build_in_progress() is not None:
+            blocked = "A workbook is being built. Import once it finishes - see Downloads."
+        elif integration_work_in_progress():
+            blocked = "A collection or normalization is running. Import once it finishes."
+        else:
+            blocked = None
+        if blocked:
+            return self._render(control=control, import_error=blocked)
+
+        runs = apply_query_import(control, queries)
+        messages.success(
+            request,
+            f"Imported {len(queries)} queries into {control.control_id}."
+            + (" Existing findings were removed." if runs else "")
+            + " Run Findings to grade with them.")
+        return redirect(self.get_overlay_close_url())
 
 
 @require_POST

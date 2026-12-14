@@ -37,6 +37,7 @@ This document currently defines these security-rule fields:
 
 - `config_source`
 - `management_station`
+- `hostname`
 - `vsys_name`
 - `vsys_display_name`
 - `name`
@@ -142,6 +143,21 @@ Authoritative source:
 Meaning:
 
 - search against the related enforcement point VSYS identifier
+
+### `hostname`
+
+Field name:
+
+- `hostname`
+
+Authoritative source:
+
+- `integrations.models.Appliance.hostname`, through the rule's enforcement point: its appliance,
+  or any member of its appliance group
+
+Meaning:
+
+- search against the firewall the rule is on. Either member of an HA pair matches
 
 ### `vsys_display_name`
 

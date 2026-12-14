@@ -38,6 +38,7 @@ SIDEBAR_SECTION = [
             "assessment_control_delete",
             "assessment_control_query_create",
             "assessment_control_query_update",
+            "assessment_control_query_import",
             "assessment_control_query_delete",
         },
         "items": [
@@ -61,6 +62,7 @@ SIDEBAR_SECTION = [
                     "assessment_control_delete",
                     "assessment_control_query_create",
                     "assessment_control_query_update",
+                    "assessment_control_query_import",
                     "assessment_control_query_delete",
                 },
             },

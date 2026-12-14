@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% block title %} | Import Queries{% endblock %}
+
+{% block head %}
+{% include "assessments/partials/table_styles.html" %}
+{% endblock %}
+
+{% block content %}
+{% include "assessments/partials/control_detail_content.html" %}
+{% endblock %}
+
+{% block overlay_title %}
+<h1 class="truncate text-sm font-semibold text-slate-900">Import Queries into {{ control.control_id }}</h1>
+{% endblock %}
+
+{% block overlay_body %}
+<form method="post" enctype="multipart/form-data" class="flex flex-col gap-4 px-4 py-4">
+    {% csrf_token %}
+    {% if import_error %}
+    <div class="border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{{ import_error }}</div>
+    {% endif %}
+    {% if changes %}
+    <input type="hidden" name="payload" value="{{ payload }}">
+    <p class="text-sm text-slate-700">
+        This replaces every query on <span class="font-medium">{{ control.control_id }}</span> with the ones in the file:
+        {% for change, count in change_counts %}{{ count }} {{ change|lower }}{% if not forloop.last %}, {% endif %}{% endfor %}.
+    </p>
+    {% if run_count %}
+    <div class="border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+        Importing removes the current findings, for every control. Run Findings afterwards to create them again.
+    </div>
+    {% endif %}
+    <div class="max-h-[60vh] overflow-auto border border-slate-200">
+        <table class="oea-table min-w-full border-separate border-spacing-0">
+            <thead>
+                <tr>
+                    <th class="sticky top-0 z-10 h-8 border-b border-slate-200 bg-slate-50 px-3 text-left text-[11px] font-medium uppercase tracking-wide text-slate-600">Change</th>
+                    <th class="sticky top-0 z-10 h-8 border-b border-slate-200 bg-slate-50 px-3 text-left text-[11px] font-medium uppercase tracking-wide text-slate-600">Name</th>
+                    <th class="sticky top-0 z-10 h-8 border-b border-slate-200 bg-slate-50 px-3 text-left text-[11px] font-medium uppercase tracking-wide text-slate-600">Severity</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for change in changes %}
+                <tr>
+                    <td class="h-8 border-b border-slate-200 px-3 py-1.5 text-sm {% if change.change == 'Removed' %}text-red-700{% else %}text-slate-800{% endif %}">{{ change.change }}</td>
+                    <td class="h-8 border-b border-slate-200 px-3 py-1.5 text-sm text-slate-900">{{ change.name }}</td>
+                    <td class="h-8 border-b border-slate-200 px-3 py-1.5 text-sm text-slate-800">{% if change.is_baseline %}{{ control.get_default_severity_display }} (default){% else %}{{ change.severity|default:"-" }}{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="flex flex-col gap-1">
+        <label for="query_file" class="text-xs font-medium uppercase tracking-wide text-slate-600">Query file (.json)</label>
+        <input id="query_file" type="file" name="query_file" accept=".json,application/json" required class="text-sm text-slate-900">
+        <p class="text-sm text-slate-600">You'll see what changes before anything is saved.</p>
+    </div>
+    {% endif %}
+    <div class="flex items-center gap-2">
+        <button type="submit" class="inline-flex h-8 items-center justify-center border border-blue-300 bg-blue-50 px-3 text-sm font-medium whitespace-nowrap text-blue-700 hover:bg-blue-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500/20">{% if changes %}Replace Queries{% else %}Preview{% endif %}</button>
+        <a href="{{ overlay_close_url }}" class="inline-flex h-8 items-center justify-center border border-slate-200 bg-white px-3 text-sm font-medium whitespace-nowrap text-slate-700 hover:bg-slate-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500/20">Cancel</a>
+    </div>
+</form>
+{% endblock %}

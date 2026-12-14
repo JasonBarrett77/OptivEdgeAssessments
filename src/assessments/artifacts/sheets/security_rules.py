@@ -383,6 +383,21 @@ SUBJECT_COLUMNS = (
     ("Profiles", 26, True, lambda rule, _p: profiles_in_force(rule), "has_antivirus_profile"),
 )
 
+#: Fields that say WHICH rule rather than what it does, and that the rule does not store. A
+#: hand-written calibration clauses on them - "these zones, on this firewall" - and without an
+#: entry here `tested_fields` raises, which fails the findings run that stores these tables. Every
+#: one is in `hidden_fields` too, so no column is drawn from these: one already shows the fact.
+IDENTITY_READERS = {
+    "hostname": findings_sheet.ValueReader(read=firewalls),
+    "vsys_name": findings_sheet.ValueReader(read=lambda rule: rule.enforcement_point.vsys_name),
+    "vsys_display_name": findings_sheet.ValueReader(
+        read=lambda rule: rule.enforcement_point.vsys_display_name),
+    "source_address_name": SOURCES_READER,
+    "destination_address_name": DESTINATIONS_READER,
+    # Needs the provenance row, which a reader is not handed. Device group is the column that is.
+    "provenance": findings_sheet.ValueReader(read=lambda rule: NONE),
+}
+
 SOURCE_COLUMNS = (
     ("Notes", 30, True, field_source_notes),
 )
@@ -421,6 +436,7 @@ SPEC = findings_sheet.DeviceSettingSheet(
         "source_address": SOURCES_READER,
         "destination_address": DESTINATIONS_READER,
         "application": APPLICATIONS_READER,
+        **IDENTITY_READERS,
     },
     #: BACK FROM 2026-11-01, for the reason this line used to give for dropping it: it was ()
     #: while every field PAN-POL-004 tested had a column of its own, so the block printed nothing
@@ -522,6 +538,13 @@ SPEC = findings_sheet.DeviceSettingSheet(
                    # on its "in force" line, so a column each would repeat it.
                    "has_spyware_profile": "Profiles",
                    "has_vulnerability_profile": "Profiles",
+                   # What a hand-written calibration scopes by: which rule, on which firewall.
+                   "hostname": "Firewalls", "vsys_name": "Vsys", "vsys_display_name": "Vsys",
+                   "provenance": "Device group", "name": "Rule name",
+                   "source_address_name": "Sources",
+                   "destination_address_name": "Destinations",
+                   # No cell on this sheet reads these, so there is nothing to mark.
+                   "rule_type": "", "management_station": "",
                    # NOTHING WAS ADDED TO THIS LIST ON 2026-11-01, AND TWO FIELDS WERE TAKEN
                    # OUT OF IT AGAIN BEFORE THIS WAS SHIPPED. `threat_profile_kinds_in_force`
                    # and `permitted_port_count_known` were here for a day: the first because the

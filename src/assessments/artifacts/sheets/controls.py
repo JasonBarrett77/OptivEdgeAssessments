@@ -126,7 +126,7 @@ def fires_when(control, query) -> str:
     still worth having.
     """
     try:
-        return findings_sheet.render_node(control, query.canonical_query, top=True)
+        return findings_sheet.condition(control, query)
     except (ValueError, KeyError) as exc:
         return f"Not rendered: {exc}"
 

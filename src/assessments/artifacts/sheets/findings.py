@@ -47,7 +47,7 @@ from django.core.exceptions import FieldDoesNotExist
 from django.db.models import JSONField
 
 from assessments import finding_registry
-from assessments.control_queries import SEVERITY_RANK
+from assessments.control_queries import deciding_calibration
 from assessments.models import AssessmentRun, Control
 from optivedge_integrations.integrations.models import Appliance, FieldProvenance, Snapshot
 
@@ -497,7 +497,7 @@ def display_value(value) -> str:
 def fires_when(control) -> str:
     """The baseline as one line. A nested group keeps its parentheses: PAN-MGT-010's fourth clause
     is an AND inside an OR, and flattening it would print a condition the control does not have."""
-    return render_node(control, baseline_query(control).canonical_query, top=True)
+    return condition(control, baseline_query(control))
 
 
 def render_node(control, node, top=False) -> str:
@@ -524,15 +524,33 @@ def render_node(control, node, top=False) -> str:
     return f"{node['field']} {op} {display_value(node['value'])}"
 
 
+#: The longest condition printed in a cell. The longest one shipped is 229 characters; a
+#: calibration listing a client's zones runs to thousands, which nobody can read in a cell, which
+#: a findings page would repeat on every row, and which past 32,767 Excel does not store at all.
+CONDITION_LIMIT = 1000
+
+
+def condition(control, query) -> str:
+    """One query's own failing condition, or where to read it when it is too long for a cell."""
+    rendered = render_node(control, query.canonical_query, top=True)
+    if len(rendered) <= CONDITION_LIMIT:
+        return rendered
+    return f"Too long to show here: see the query \"{query.name}\" on {control.control_id}"
+
+
 def deciding_queries(finding) -> list:
     """The matched queries that GAVE this finding its severity, or none where the default did.
 
     Every query that matched and carries a severity is not the answer, and that was P450's sharp
     form: on 16 of 20 PAN-DCP-001 rows the basis cell named `The protocol ceiling is TLS 1.2`,
     which carries `adjusted_severity: low` and is the one genuine DOWNGRADE in that control, as
-    a reason for High. The worst match wins, so the queries that decided are the ones whose own
-    severity IS the one the finding carries; the rest argued for something lower and are named
-    in `Matched queries` where that is what they are.
+    a reason for High. The FIRST match in evaluation order wins (`deciding_calibration`), so the
+    queries that decided are the ones whose own severity is that query's; the rest argued for
+    something else and are named in `Matched queries` where that is what they are.
+
+    THIS TOOK THE WORST MATCH UNTIL 2026-12-14, three days after the evaluator stopped doing so.
+    Nothing showed it, because every shipped calibration is ordered worst first. The first one
+    written to LOWER a grade would have read "Catalog has changed since this run" on every row.
 
     Several can tie - PAN-GPP-005's two calibrations clause on different fields and one portal
     matches both at medium - so this returns a list rather than a query.
@@ -543,8 +561,8 @@ def deciding_queries(finding) -> list:
                  if q.name in matched and not q.is_baseline and q.adjusted_severity]
     if not adjusting:
         return []
-    worst = max(SEVERITY_RANK[q.adjusted_severity] for q in adjusting)
-    return [q for q in adjusting if SEVERITY_RANK[q.adjusted_severity] == worst]
+    severity = deciding_calibration(adjusting).adjusted_severity
+    return [q for q in adjusting if q.adjusted_severity == severity]
 
 
 def fires_when_matched(finding) -> str:
@@ -564,8 +582,7 @@ def fires_when_matched(finding) -> str:
     deciding = deciding_queries(finding)
     if not deciding:
         return fires_when(finding.control)
-    return "\n".join(render_node(finding.control, q.canonical_query, top=True)
-                     for q in deciding)
+    return "\n".join(condition(finding.control, q) for q in deciding)
 
 
 def severity_basis(finding) -> str:

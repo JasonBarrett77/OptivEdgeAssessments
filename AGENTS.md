@@ -678,6 +678,20 @@ old page could not simply be deleted first.
 bar once a query is applied, so an applied query can be saved without reopening the builder to
 press a button. An unqueried page offers neither - a button that saves an empty query is a trap.
 
+**A whole control's queries can be imported from a file** (2026-12-14): Import Queries on the
+control page, `controls_catalog/io/query_import.py`. It is for sets too large to build by hand,
+such as one client's zones graded by trust level. Three decisions, pinned by `test_query_import`:
+
+* **The file is the complete set and replaces what is there.** The first matching calibration
+  grades a row, so a query means something only in its place among the others, and merging would
+  give an order nobody wrote. The preview names every query added, changed and removed.
+* **Importing discards every assessment run**, the rule a catalog apply already follows.
+* **The file is client data and stays out of this repo.** A reseed removes what was imported,
+  because it replaces every control; import the file again afterwards.
+
+**A calibration can be thousands of characters long, so nothing prints one whole.**
+`artifacts.sheets.findings.condition` names the query instead past `CONDITION_LIMIT`.
+
 **Previewing a control seeds the builder with its baseline.** Calibration means adjusting what
 the control already asks against real data; opening the builder empty meant rebuilding that
 query by hand first. A query of the reader's own always wins over the seed - what is on screen

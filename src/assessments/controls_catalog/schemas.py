@@ -13,6 +13,7 @@ from assessments.search.syntax import validate_search_payload
 
 CATALOG_PAYLOAD_TYPE = "optivedge.assessments.catalog"
 CATALOG_SEED_TYPE = "optivedge.assessments.catalog_seed"
+CONTROL_QUERIES_TYPE = "optivedge.assessments.control_queries"
 SUPPORTED_SCHEMA_VERSION = "1.0"
 
 
@@ -449,6 +450,63 @@ def _validate_query_payload(query_payload: dict, *, control_id: str) -> dict:
     return normalized_query
 
 
+def _validate_queries(queries, control_id: str) -> list[dict]:
+    if not isinstance(queries, list):
+        _raise_validation_error(f"Control '{control_id}' must include a 'queries' list.")
+
+    normalized_queries = []
+    seen_query_names: set[str] = set()
+    for query_payload in queries:
+        normalized_query = _validate_query_payload(query_payload, control_id=control_id)
+        if normalized_query["name"] in seen_query_names:
+            _raise_validation_error(
+                f"Control '{control_id}' contains duplicate query name '{normalized_query['name']}'."
+            )
+        seen_query_names.add(normalized_query["name"])
+        normalized_queries.append(normalized_query)
+    return normalized_queries
+
+
+def _validate_query_targets(queries: list[dict], control_id: str, target_model: str) -> None:
+    if not target_model:
+        return
+    for query in queries:
+        q_model = query["canonical_query"].get("model")
+        if q_model != target_model:
+            _raise_validation_error(
+                f"Control '{control_id}' query '{query['name']}' targets "
+                f"{q_model!r} but control target_model is '{target_model}'."
+            )
+
+
+def validate_control_queries_payload(payload: dict, *, control: Control) -> list[dict]:
+    """The complete query set for ONE existing control, as a file an author hands over.
+
+    A query here is the same object a catalog carries, under the same rules, so a file that
+    imports is also one a catalog would accept.
+    """
+    if not isinstance(payload, dict):
+        _raise_validation_error("The query file must be a JSON object.")
+    if payload.get("type") != CONTROL_QUERIES_TYPE:
+        _raise_validation_error(f"The query file's type must be '{CONTROL_QUERIES_TYPE}'.")
+    if payload.get("schema_version") != SUPPORTED_SCHEMA_VERSION:
+        _raise_validation_error(
+            f"The query file's schema_version must be '{SUPPORTED_SCHEMA_VERSION}'.")
+    control_id = _require_string(payload, "control_id", context="The query file")
+    if control_id != control.control_id:
+        _raise_validation_error(
+            f"This file is for {control_id}, but this control is {control.control_id}.")
+
+    queries = _validate_queries(payload.get("queries"), control_id)
+    _validate_query_targets(queries, control_id, control.target_model)
+    # The basis says what fires at all. With none, only rows a calibration happens to match are
+    # reported; with two, there is no telling which one the default severity belongs to.
+    if sum(query["is_baseline"] and query["is_active"] for query in queries) != 1:
+        _raise_validation_error(
+            f"The query file must hold exactly one active baseline query for {control_id}.")
+    return queries
+
+
 def _validate_control_payload(control_payload: dict, *,
                               require_client_text: bool = True) -> dict:
     if not isinstance(control_payload, dict):
@@ -468,21 +526,7 @@ def _validate_control_payload(control_payload: dict, *,
             f"Control '{control_id}' has unsupported default_severity '{default_severity}'."
         )
 
-    queries = control_payload.get("queries")
-    if not isinstance(queries, list):
-        _raise_validation_error(f"Control '{control_id}' must include a 'queries' list.")
-
-    normalized_queries = []
-    seen_query_names: set[str] = set()
-    for query_payload in queries:
-        normalized_query = _validate_query_payload(query_payload, control_id=control_id)
-        if normalized_query["name"] in seen_query_names:
-            _raise_validation_error(
-                f"Control '{control_id}' contains duplicate query name '{normalized_query['name']}'."
-            )
-        seen_query_names.add(normalized_query["name"])
-        normalized_queries.append(normalized_query)
-
+    normalized_queries = _validate_queries(control_payload.get("queries"), control_id)
     target_model = str(control_payload.get("target_model", "") or "")
 
     _RECOGNIZED_TYPE_TARGET_MODEL = {
@@ -497,14 +541,7 @@ def _validate_control_payload(control_payload: dict, *,
                 f"target_model '{expected}' but got '{target_model}'."
             )
 
-    if target_model:
-        for query in normalized_queries:
-            q_model = query["canonical_query"].get("model")
-            if q_model != target_model:
-                _raise_validation_error(
-                    f"Control '{control_id}' query '{query['name']}' targets "
-                    f"{q_model!r} but control target_model is '{target_model}'."
-                )
+    _validate_query_targets(normalized_queries, control_id, target_model)
 
     is_active = _require_bool(control_payload, "is_active", context=f"Control '{control_id}'")
 

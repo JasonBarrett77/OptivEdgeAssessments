@@ -17,6 +17,7 @@ from optivedge_integrations.integrations.models import (
     AddressGroupMember,
     AddressObject,
     AddressObjectResolvedEntry,
+    Appliance,
     ApplianceGroup,
     EnforcementPoint,
     ManagementStation,
@@ -875,6 +876,31 @@ class SecurityRuleSearchTests(TestCase):
             transform=lambda rule: rule,
             ordered=True,
         )
+
+    def test_hostname_matches_either_owner_and_either_ha_member(self):
+        point = self.rule_one.enforcement_point
+        station = point.management_station
+        for number in (1, 2):
+            Appliance.objects.create(
+                management_station=station, appliance_group=point.appliance_group,
+                hostname=f"pair-{number}", serial_number=f"pair-{number}")
+        alone = Appliance.objects.create(
+            management_station=station, hostname="alone", serial_number="alone")
+        self.rule_two.enforcement_point = EnforcementPoint.objects.create(
+            management_station=station, appliance=alone, vsys_name="vsys1")
+        self.rule_two.save()
+
+        def matched(hostname):
+            queryset, _node = apply_search(SecurityRule.objects.all(), json.dumps({
+                "model": self.model_name, "operator": "and",
+                "clauses": [{"field": "hostname", "op": "eq", "value": hostname}]}))
+            return set(queryset.values_list("name", flat=True))
+
+        self.assertEqual({"rule-two"}, matched("alone"))
+        self.assertIn("rule-one", matched("pair-1"))
+        self.assertNotIn("rule-two", matched("pair-1"))
+        self.assertEqual(matched("pair-1"), matched("pair-2"))
+        self.assertEqual(set(), matched("pair"))
 
     def test_management_station_hostname_match_filters_rules(self):
         queryset, _search_query = apply_search(

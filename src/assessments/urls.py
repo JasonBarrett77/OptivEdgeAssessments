@@ -15,6 +15,7 @@ from assessments.plain_language.views import (
 )
 from assessments.views import (
     ControlCreateView,
+    ControlQueryImportView,
     SystemView,
     ControlDeleteView,
     ControlDetailView,
@@ -200,6 +201,11 @@ urlpatterns = [
         "control-queries/create/",
         ControlQueryCreateView.as_view(),
         name="assessment_control_query_create",
+    ),
+    path(
+        "controls/<int:pk>/queries/import/",
+        ControlQueryImportView.as_view(),
+        name="assessment_control_query_import",
     ),
     path(
         "controls/<int:pk>/edit/",

@@ -981,6 +981,27 @@ class RuleTabsDoNotQueryPerRowTests(TestCase):
             table = build_findings_table(spec, tested=ALL_TESTED_COLUMNS)
         return len(captured), len(table.rows)
 
+    def test_a_calibration_can_scope_by_which_rule_and_which_firewall(self):
+        """These fields identify a rule and are not columns on it. One in a hand-written
+        calibration raised while the findings tables were stored, so the whole run failed."""
+        from assessments.artifacts.sheets import rules_by_device_group, security_rules
+        from assessments.models import Control
+
+        scoping = {"hostname": "fw-n1", "vsys_name": "vsys1", "vsys_display_name": "vsys1",
+                   "name": "bare-1", "rule_type": "universal", "provenance": "x",
+                   "management_station": "pano.n1", "source_address_name": "x",
+                   "destination_address_name": "x"}
+        Control.objects.get(control_id="PAN-POL-002").queries.create(
+            name="Scoped", adjusted_severity="low", canonical_query={
+                "model": "integrations.SecurityRule", "operator": "or", "clauses": [
+                    {"field": field, "op": "eq", "value": value}
+                    for field, value in scoping.items()]})
+        self.add_rules(1)
+
+        _queries, rows = self.queries(security_rules.SPEC)
+        self.assertGreater(rows, 0)
+        self.assertEqual(rows, rules_by_device_group.fold()["count"])
+
     def test_query_count_does_not_grow_with_rules(self):
         from assessments.artifacts.domains import DOMAINS
 
@@ -1461,8 +1482,9 @@ class TheSeverityBasisCellTests(SimpleTestCase):
 
         built = [SimpleNamespace(
             name=name, is_baseline=severity is None, adjusted_severity=severity or "",
-            is_active=True, canonical_query={"field": name, "op": "eq", "value": True})
-            for name, severity in queries]
+            is_active=True, canonical_query={"field": name, "op": "eq", "value": True},
+            precedence=position, pk=position)
+            for position, (name, severity) in enumerate(queries)]
         return SimpleNamespace(control_id="PAN-TEST-450", name="T",
                                default_severity=default,
                                queries=SimpleNamespace(all=lambda: built))
@@ -1498,6 +1520,28 @@ class TheSeverityBasisCellTests(SimpleTestCase):
         finding = self.Finding(control, "high", ["Baseline", "Floor", "Ceiling"])
 
         self.assertEqual("Adjusted to High by:\nFloor", severity_basis(finding))
+
+    def test_a_calibration_written_to_lower_a_grade_is_the_one_named(self):
+        """First match wins, so the gentler query decides when it is checked first."""
+        from assessments.artifacts.sheets.findings import fires_when_matched, severity_basis
+
+        control = self._control("informational", [("Inside", "low"), ("Wide", "critical"),
+                                                  ("Baseline", None)])
+        finding = self.Finding(control, "low", ["Inside", "Wide", "Baseline"])
+
+        self.assertEqual("Adjusted to Low by:\nInside", severity_basis(finding))
+        self.assertEqual("Inside = Yes", fires_when_matched(finding))
+
+    def test_a_condition_too_long_for_a_cell_names_its_query_instead(self):
+        from assessments.artifacts.sheets.findings import CONDITION_LIMIT, fires_when_matched
+
+        control = self._control("medium", [("Zones", "high"), ("Baseline", None)])
+        control.queries.all()[0].canonical_query = {"operator": "or", "clauses": [
+            {"field": "from_zone", "op": "eq", "value": f"zone-{n}"}
+            for n in range(CONDITION_LIMIT)]}
+
+        self.assertEqual('Too long to show here: see the query "Zones" on PAN-TEST-450',
+                         fires_when_matched(self.Finding(control, "high", ["Zones"])))
 
     def test_two_queries_that_tie_at_the_grade_are_both_named(self):
         """PAN-GPP-005's two calibrations clause on different fields, so one portal matches both
