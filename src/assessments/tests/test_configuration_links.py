@@ -247,3 +247,52 @@ class ControlDetailLinkTests(TestCase):
             "clauses": [{"field": "name", "op": "eq", "value": "oep-ips6-m01"}]})
         html = self.client.get(f"/assessments/controls/{control.pk}/").content.decode()
         self.assertIn("No query view for this object yet", html)
+
+
+class SecurityProfileKindClauseTests(TestCase):
+    """Every query over `integrations.SecurityProfile` must say which KIND it means.
+
+    WHY THIS IS A TEST AND NOT A COMMENT. The model's own docstring warns, in capitals, that
+    "ADDING A KIND MAKES EVERY CONTROL ALREADY ON THIS MODEL SEE THE NEW ROWS, and nothing
+    downstream enforces the `kind` clause that keeps them off - no catalog schema check, no
+    compiler check, no lint, no generic test". Ten kinds now share this model, the tenth being
+    `hip-profiles`, added 2026-12-13 to carry PAN-GPG-005's profile layer; it answers no question
+    any of the other kinds' controls ask, and a query that forgot its `kind` clause would start
+    grading HIP profiles against anti-spyware severity rules the day it shipped.
+
+    IT WAS TRUE WHEN WRITTEN AND THAT IS NOT A GUARANTEE. All 70 queries on this model carried a
+    `kind` clause when the HIP kind was added, measured rather than assumed - so this test
+    changes nothing today and exists so the next kind cannot be added quietly into a catalog that
+    has drifted. `_subject` in `security_profile_findings.py` records the same trap from the
+    other side: four kinds have needed an explicit guard there to stop a profile falling through
+    to "blocks critical and high threats", each one found by measurement after it shipped.
+    """
+
+    MODEL = "integrations.SecurityProfile"
+
+    def _clauses(self, node):
+        """Every clause in a canonical query, however deeply the groups nest."""
+        if isinstance(node, dict):
+            if "field" in node:
+                yield node
+            for value in node.values():
+                yield from self._clauses(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from self._clauses(value)
+
+    def test_every_security_profile_query_clauses_on_kind(self):
+        naked = []
+        total = 0
+        for control in _seeded_controls():
+            for query in control["queries"]:
+                canonical = query["canonical_query"]
+                if canonical.get("model") != self.MODEL:
+                    continue
+                total += 1
+                if not any(c.get("field") == "kind" for c in self._clauses(canonical)):
+                    naked.append(f'{control["control_id"]} / {query["name"]}')
+        # The count is asserted too: a refactor that stopped finding these queries at all would
+        # otherwise pass this test by scanning nothing.
+        self.assertGreater(total, 0, "no queries over SecurityProfile were found to check")
+        self.assertEqual(naked, [], f"SecurityProfile queries with no kind clause: {naked}")

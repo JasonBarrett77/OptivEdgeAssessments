@@ -1405,7 +1405,7 @@ RULE_DESTINATION_UNRESTRICTED = findings_sheet.ValueReader(
 )
 
 #: PAN-DCP-001's two verdicts. Both default TRUE so an unrecomputed row reports itself, and both
-#: are meaningless on the other eight kinds, which is the whole reason for the gate.
+#: are meaningless on the other nine kinds, which is the whole reason for the gate.
 SSL_MIN_BELOW_TLS12 = findings_sheet.ValueReader(
     read=_decryption_only(
         lambda p: findings_sheet.display_value(p.ssl_min_version_below_tls12)),
@@ -1449,7 +1449,7 @@ WEAKEST_NON_PFS = findings_sheet.ValueReader(
     provenance=findings_sheet.FieldProvenance.ProvenanceType.DERIVED.label,
 )
 
-#: PAN-DCP-007's companion. It defaults FALSE, so on the other eight kinds the cell answered `No`
+#: PAN-DCP-007's companion. It defaults FALSE, so on the other nine kinds the cell answered `No`
 #: to "was the decryption rulebase read?" - a question those rows do not ask, answered in the
 #: alarming direction. The em dash is the honest cell there.
 DECRYPTION_RULEBASE_COLLECTED = findings_sheet.ValueReader(

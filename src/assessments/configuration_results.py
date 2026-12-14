@@ -3769,7 +3769,7 @@ RESULTS = {
                  # presented for exactly that reason." They cannot go on the FINDINGS tab: no
                  # shipped query clauses on any of them, so `setting_columns` derives nothing, and
                  # adding them as subject columns to the SHARED Security Profile sheet would put
-                 # seven decryption columns on every one of the other eight kinds' rows. This page
+                 # seven decryption columns on every one of the other nine kinds' rows. This page
                  # is scoped to `kind eq "decryption"`, so it is where they belong.
                  #
                  # THE VENDOR'S OWN GROUP AND ALGORITHM NAMES, help 11.2 p.345-346: "Key Exchange
